@@ -51,6 +51,7 @@ _routes = [
     ("reports/party-trial-balance/", views.report_party_tb),
     ("reports/pnl/", views.report_pl),
     ("public/invoice/<str:token>/", views.public_invoice),
+    ("public/fbr-status/<str:number>/", views.public_invoice_fbr_status),
     ("export/<str:what>/", views.export_csv),
 ]
 

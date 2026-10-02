@@ -173,7 +173,7 @@ export default function InvoiceDetailPage({ params }: { params: Promise<{ id: st
                 return (
                   <tr key={l.id}>
                     <td className="!text-right text-[var(--muted)]">{i + 1}</td>
-                    <td><div className="font-semibold">{l.item_name}</div><div className="text-[10px] text-[var(--muted)]">{l.item_code}{l.description ? ` · ${l.description}` : ""}</div></td>
+                    <td><div className="font-semibold">{l.item_name}</div><div className="text-[10px] text-[var(--muted)]">{l.item_code}{l.description ? ` · ${l.description}` : ""}</div>{(l as any).sale_type_name || (l as any).tax_profile_name ? <div className="text-[9.5px] font-bold text-[var(--accent)] mt-0.5">{[(l as any).sale_type_name, (l as any).tax_profile_name].filter(Boolean).join(" · ")}</div> : null}</td>
                     <td className="!text-right">{fmt.money(mrp)}</td>
                     <td className="!text-right">{fmt.num(l.qty)}</td>
                     <td className="!text-right">{fmt.money(retailVal)}</td>
@@ -192,7 +192,7 @@ export default function InvoiceDetailPage({ params }: { params: Promise<{ id: st
           <tbody>
             {inv.items.map((l) => (
               <tr key={l.id}>
-                <td><div className="font-semibold">{l.item_name}</div><div className="text-[10px] text-[var(--muted)]">{l.item_code}{l.description ? ` · ${l.description}` : ""}</div></td>
+                <td><div className="font-semibold">{l.item_name}</div><div className="text-[10px] text-[var(--muted)]">{l.item_code}{l.description ? ` · ${l.description}` : ""}</div>{(l as any).sale_type_name || (l as any).tax_profile_name ? <div className="text-[9.5px] font-bold text-[var(--accent)] mt-0.5">{[(l as any).sale_type_name, (l as any).tax_profile_name].filter(Boolean).join(" · ")}</div> : null}</td>
                 <td className="text-[12px]">{l.hs_code ? "" : ""/* name via backend */}{(l as any).hs_code ? `#${l.hs_code}` : "-"}</td>
                 <td className="!text-right">{fmt.num(l.qty)}</td>
                 <td className="!text-right">{fmt.num(l.rate)}</td>

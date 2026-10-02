@@ -160,7 +160,13 @@ export default function FBRCenterPage() {
               </div>
             </div>
             <Banner kind="warn">Credentials are stored per-workspace. In production, connect KMS/vault-managed secrets via the Integrations page.</Banner>
-            <div className="flex justify-end"><Btn onClick={save} loading={busy === "settings"}>Save settings</Btn></div>
+            <div className="flex justify-between items-center gap-3 flex-wrap">
+              <Btn variant="ghost" size="sm" title="Fill the upstream FBR-Pakistan app defaults (single POS profile), then Save"
+                onClick={() => { setForm({ ...form, ssl_applied: true, auto_send_pos_on_submit: true, validate_before_submit: true, allow_item_level_tax_profile: true, retail_price_source: "retail_price" }); toast("Upstream defaults applied — review & Save"); }}>
+                Import POS defaults
+              </Btn>
+              <Btn onClick={save} loading={busy === "settings"}>Save settings</Btn>
+            </div>
           </div>
         </Card>
       ) : null}

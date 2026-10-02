@@ -13,6 +13,21 @@ export default function InvoicesPage() {
   const { company, toast } = useApp();
   const router = useRouter();
   const [rows, setRows] = useState<Invoice[] | null>(null);
+  const [sel, setSel] = useState<Set<number | string>>(new Set());
+  const [bulkBusy, setBulkBusy] = useState(false);
+
+  const bulkSend = async () => {
+    const targets = (rows || []).filter((r) => sel.has(r.id) && !r.fbr_invoice_number && ["submitted", "paid", "partly_paid"].includes(r.status));
+    if (!targets.length) return toast("Selected rows have nothing sendable (already sent or not submitted)", "err");
+    setBulkBusy(true);
+    let ok = 0, fail = 0;
+    for (const inv of targets) {
+      try { const r = await api.post(`/invoices/${inv.id}/send_to_fbr/`); r.ok ? ok++ : fail++; } catch { fail++; }
+    }
+    setBulkBusy(false);
+    toast(`Bulk send finished — accepted: ${ok}, faulted/skipped: ${fail}`, ok && !fail ? "ok" : "err");
+    setSel(new Set()); load();
+  };
 
   const quickSend = async (r: Invoice, e: React.MouseEvent) => {
     e.stopPropagation();
@@ -58,7 +73,13 @@ export default function InvoicesPage() {
         <p className="text-sm text-[var(--muted)]">{rows.length} invoices in this workspace · click a row for details, FBR send, payments & QR</p>
         <Link href="/invoices/new"><Btn><Plus size={16} /> New Invoice</Btn></Link>
       </div>
-      <DataTable cols={cols} rows={rows} onRow={(r) => router.push(`/invoices/${r.id}`)} searchKeys={["name", "customer_name", "fbr_invoice_number"]} exportUrl="/export/invoices/" emptyTitle="No invoices yet" />
+      <DataTable cols={cols} rows={rows} onRow={(r) => router.push(`/invoices/${r.id}`)} searchKeys={["name", "customer_name", "fbr_invoice_number"]} exportUrl="/export/invoices/" emptyTitle="No invoices yet"
+        selectable selection={sel} onSelectionChange={setSel}
+        bulkBar={<>
+          <span className="text-[12.5px] font-bold text-[var(--muted)]">{sel.size} invoice(s) selected:</span>
+          <Btn size="sm" onClick={bulkSend} loading={bulkBusy}><Send size={13} /> Send selected to FBR</Btn>
+          <Btn size="sm" variant="ghost" onClick={() => setSel(new Set())}>Clear</Btn>
+        </>} />
     </div>
   );
 }

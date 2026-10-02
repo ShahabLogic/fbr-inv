@@ -4,6 +4,7 @@ import { useRouter } from "next/navigation";
 import { useApp } from "@/components/AppContext";
 import { Sidebar } from "@/components/Sidebar";
 import { Topbar } from "@/components/Topbar";
+import { CommandPalette } from "@/components/CommandPalette";
 import { Spinner } from "@/components/ui";
 
 export default function AppLayout({ children }: { children: React.ReactNode }) {
@@ -24,6 +25,7 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
         <Topbar onMenu={() => setMobileOpen(true)} />
         <main className="flex-1 p-4 lg:p-6 anim-in" key={pathname()}>{children}</main>
       </div>
+      <CommandPalette />
     </div>
   );
 }

@@ -13,15 +13,6 @@ from .models import (
     )
 
 
-class CompanySerializer(serializers.ModelSerializer):
-    role = serializers.CharField(read_only=True)
-
-    class Meta:
-        model = Company
-        fields = ["id", "name", "abbr", "business_name", "ntn_cnic", "province", "address", "phone", "email",
-                  "currency", "logo_text", "bank_details", "letterhead_text", "invoice_prefix", "role", "created_at"]
-
-
 class MembershipSerializer(serializers.ModelSerializer):
     username = serializers.CharField(source="user.username", read_only=True)
     email = serializers.EmailField(source="user.email", read_only=True)
@@ -30,6 +21,16 @@ class MembershipSerializer(serializers.ModelSerializer):
     class Meta:
         model = TenantUser
         fields = ["id", "username", "email", "company", "company_name", "role", "is_default"]
+
+
+class CompanySerializer(serializers.ModelSerializer):
+    role = serializers.CharField(read_only=True)
+    members = MembershipSerializer(many=True, read_only=True)
+
+    class Meta:
+        model = Company
+        fields = ["id", "name", "abbr", "business_name", "ntn_cnic", "province", "address", "phone", "email",
+                  "currency", "logo_text", "bank_details", "letterhead_text", "invoice_prefix", "role", "members", "created_at"]
 
 
 # ------------------------------------------------------- FBR global masters
@@ -146,11 +147,12 @@ class InvoiceItemSerializer(serializers.ModelSerializer):
     item_code = serializers.CharField(source="item.code", read_only=True)
     item_name = serializers.CharField(source="item.name", read_only=True)
     uom_name = serializers.CharField(source="uom.name", read_only=True)
+    sale_type_name = serializers.CharField(source="sale_type.name", read_only=True)
 
     class Meta:
         model = InvoiceItem
         fields = ["id", "item", "item_code", "item_name", "uom_name", "description", "qty", "rate",
-                  "uom", "hs_code", "sale_type", "sro_schedule_no", "sro_item_sno",
+                  "uom", "hs_code", "sale_type", "sale_type_name", "sro_schedule_no", "sro_item_sno",
                   "tax_profile_name", "tax_basis", "retail_price",
                   "sales_tax_rate", "further_tax_rate", "extra_tax_rate", "fed_rate", "taxable_value",
                   "batch", "mfg_date", "exp_date",

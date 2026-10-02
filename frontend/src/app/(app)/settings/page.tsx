@@ -93,6 +93,20 @@ export default function SettingsPage() {
             ))}
           </div>
           {canEdit ? (
+            <>
+            <div className="grid md:grid-cols-3 gap-3 mb-4">
+              {[
+                ["Cashier", "staff", "POS terminal, sessions, own invoices only"],
+                ["Store & Buying", "staff", "inventory, stock entries, purchases"],
+                ["Manager", "manager", "settings, FBR gateway, masters, reports"],
+              ].map(([t, role, d]) => (
+                <button key={t as string} onClick={() => setMember({ ...member, role: role as string })}
+                  className={`text-left rounded-[10px] border p-3 transition-colors ${member.role === role ? "border-[var(--primary)] bg-[var(--primary)]/5" : "border-[var(--border)] bg-[var(--bg-soft)] hover:border-[var(--primary)]/50"}`}>
+                  <div className="text-[12.5px] font-extrabold">{t} <span className="text-[10px] font-bold text-[var(--primary)] uppercase ml-1">{role}</span></div>
+                  <div className="text-[11.5px] text-[var(--muted)] mt-0.5">{d}</div>
+                </button>
+              ))}
+            </div>
             <div className="flex items-end gap-3 pt-4 border-t border-[var(--border)]">
               <Field label="Add member by username"><Input value={member.username} onChange={(e) => setMember({ ...member, username: e.target.value })} placeholder="existing user username" /></Field>
               <Field label="Role">
@@ -104,6 +118,7 @@ export default function SettingsPage() {
               </Field>
               <Btn onClick={addMember} loading={busy === "member"} disabled={!member.username}><UserPlus size={15} /> Add</Btn>
             </div>
+            </>
           ) : <Banner kind="warn">Only owners/managers can invite members.</Banner>}
           <p className="text-[12px] text-[var(--muted)] mt-4">Roles: <b>staff</b> operate POS & invoices · <b>manager</b> can change workspace & FBR settings · <b>owner</b> manages members.</p>
         </Card>

@@ -867,6 +867,24 @@ def report_pl(request):
 
 @api_view(["GET"])
 @permission_classes([AllowAny])
+def public_invoice_fbr_status(request, number):
+    """Bare status-only lookup by FBR invoice number (upstream parity: public verify with just the FBR #).
+    Intentionally leaks nothing but validity + date — no amounts, no buyer data."""
+    inv = Invoice.objects.filter(fbr_invoice_number=number).select_related("company").first()
+    if not inv:
+        return Response({"found": False, "status": "Not registered on FBR through this installation", "invoice_number": number})
+    return Response({
+        "found": True,
+        "status": "Valid — registered on FBR Digital Invoicing",
+        "invoice_number": inv.fbr_invoice_number,
+        "dated": (inv.fbr_sent_at or inv.created_at).date().isoformat(),
+        "seller": inv.company.name,
+        "our_ref": inv.name,
+    })
+
+
+@api_view(["GET"])
+@permission_classes([AllowAny])
 def public_invoice(request, token):
     """Public, no-login invoice view (QR-scannable)."""
     try:

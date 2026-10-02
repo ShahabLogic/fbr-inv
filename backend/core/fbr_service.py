@@ -84,7 +84,16 @@ def build_payload(inv: Invoice, settings) -> dict:
     seller_ntn = _norm_tax_id(inv.seller_ntn_cnic or company.ntn_cnic)
     buyer_ntn = _norm_tax_id(inv.buyer_ntn_cnic or (inv.customer.tax_id if inv.customer else ""))
     items = []
-    for n, row in enumerate(inv.items.all(), start=1):
+    rows = list(inv.items.all())
+    # allocate header discount pro-rata across lines (FBR item.discount), last line absorbs rounding
+    nets = [float(r.net_amount) for r in rows]
+    net_sum = sum(nets) or 1.0
+    header_disc = float(inv.discount_amount or 0)
+    allocated = [round(header_disc * n / net_sum, 2) for n in nets]
+    if allocated:
+        allocated[-1] = round(header_disc - sum(allocated[:-1]), 2)
+    exempt_doc = bool(inv.scenario and inv.scenario.scenario_id == "SN006")
+    for row, line_discount in zip(rows, allocated):
         net = float(row.net_amount)
         # upstream FBR 0102: line-level value (unit MRP/notified price × qty);
         # explicit sales-value profiles send 0; legacy no-profile rows send unit price.
@@ -98,7 +107,7 @@ def build_payload(inv: Invoice, settings) -> dict:
             {
                 "hsCode": row.hs_code.code if row.hs_code else "",
                 "productDescription": row.description or row.item.name,
-                "rate": f"{row.sales_tax_rate:.2f}%",
+                "rate": "Exempt" if exempt_doc else f"{row.sales_tax_rate:.2f}%",
                 "uoM": row.uom.name if row.uom else "",
                 "quantity": float(row.qty),
                 "totalValues": float(row.gross_amount),
@@ -110,10 +119,9 @@ def build_payload(inv: Invoice, settings) -> dict:
                 "furtherTax": float(row.further_tax),
                 "sroScheduleNo": row.sro_schedule_no.name if row.sro_schedule_no else "",
                 "fedPayable": float(row.fed or 0),
-                "discount": 0.0,
+                "discount": float(line_discount),
                 "saleType": row.sale_type.name if row.sale_type else "",
                 "sroItemSerialNo": row.sro_item_sno.name if row.sro_item_sno else "",
-                "invoiceLineNo": n,
             }
         )
     default_type = "Credit Note" if inv.kind == "return" else "Sale Invoice"
