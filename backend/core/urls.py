@@ -14,9 +14,24 @@ router.register("tax-profiles", views.TaxProfileViewSet, basename="taxprofile")
 router.register("stock-entries", views.StockEntryViewSet, basename="stockentry")
 router.register("invoices", views.InvoiceViewSet, basename="invoice")
 router.register("payments", views.PaymentViewSet, basename="payment")
+router.register("suppliers", views.SupplierViewSet, basename="supplier")
+router.register("purchases", views.PurchaseInvoiceViewSet, basename="purchase")
+router.register("purchase-payments", views.PurchasePaymentViewSet, basename="purchasepayment")
+router.register("pos-sessions", views.POSSessionViewSet, basename="possession")
 router.register("accounts", views.AccountViewSet, basename="account")
 router.register("gl-entries", views.GLEntryViewSet, basename="glentry")
 router.register("integrations", views.IntegrationViewSet, basename="integration")
+
+# FBR reference-masters full CRUD (parity with upstream 9 doctypes)
+router.register("masters/hs-codes", views.HSCodeMasterVS, basename="m-hs")
+router.register("masters/uoms", views.UoMMasterVS, basename="m-uom")
+router.register("masters/buyer-provinces", views.BuyerProvinceMasterVS, basename="m-bp")
+router.register("masters/scenarios", views.ScenarioMasterVS, basename="m-sc")
+router.register("masters/sale-types", views.SaleTypeMasterVS, basename="m-st")
+router.register("masters/sro-schedules", views.SROScheduleMasterVS, basename="m-sched")
+router.register("masters/sro-items", views.SROItemMasterVS, basename="m-item")
+router.register("masters/tax-payer-types", views.TaxPayerMasterVS, basename="m-tpt")
+router.register("masters/invoice-types", views.InvoiceTypeMasterVS, basename="m-it")
 
 _routes = [
     ("auth/token/", TokenObtainPairView.as_view()),
@@ -33,6 +48,7 @@ _routes = [
     ("reports/sales/", views.report_sales),
     ("reports/items/", views.report_items),
     ("reports/trial-balance/", views.report_trial_balance),
+    ("reports/party-trial-balance/", views.report_party_tb),
     ("reports/pnl/", views.report_pl),
     ("public/invoice/<str:token>/", views.public_invoice),
     ("export/<str:what>/", views.export_csv),

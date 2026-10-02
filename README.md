@@ -8,7 +8,30 @@ invoices, barcodes, exports and plug-in gateway integrations.
 
 ---
 
-## Quick start
+## 🚀 Run it permanently (recommended — never dies)
+
+**Option A — Docker (any machine with Docker installed):**
+```bash
+docker compose up --build
+# → app on http://localhost:3000   (login admin / admin)
+```
+Both services auto-restart; the SQLite database persists in a named volume.
+
+**Option B — plain machine / VPS (Python 3.11+ and Node 20+):**
+```bash
+./start.sh                      # dev mode
+# production-lean:
+cd backend && gunicorn config.wsgi:application --bind 0.0.0.0:8001 --workers 3 &
+cd ../frontend && npm run build && API_PROXY_TARGET=http://127.0.0.1:8001 npm start &
+```
+
+> ⚠️ The Arena sandbox used during development pauses between conversation turns,
+> which killed the preview and made the temporary tunnel URLs 1033-error. That is
+> an environment limitation — on your own machine the app stays up indefinitely.
+
+---
+
+## Quick start (dev)
 
 One command (installs deps if missing, runs both servers):
 

@@ -151,3 +151,83 @@ def _gl(entry, account_name, debit, credit, remark):
         account=acc(entry.company, account_name), debit=debit, credit=credit,
         voucher_type="StockEntry", voucher_id=entry.pk, remarks=remark,
     )
+
+
+@transaction.atomic
+def post_purchase_gl(pur):
+    """Submit a purchase invoice: receive stock (moving-avg cost), post AP.
+
+    Dr Stock In Hand (stock lines) · Dr Operating Expenses (service lines)
+    Dr GST / Sales Tax Payable (input tax, offsets output GST liability)
+    Cr Accounts Payable (grand total)
+    """
+    from django.db.models import Sum
+
+    from .models import Item
+
+    company = pur.company
+    date = pur.posting_date
+    wh = pur.warehouse or company.warehouses.first()
+    party = pur.supplier.name
+    stock_amt = Decimal(0)
+    expense_amt = Decimal(0)
+    for row in pur.items.all():
+        item = Item.objects.select_for_update().get(pk=row.item_id)
+        amt = Decimal(row.net_amount)
+        if item.is_stock and wh:
+            before = StockLedgerEntry.objects.filter(company=company, item=item).aggregate(q=Sum("qty_change"))["q"] or Decimal(0)
+            qty = Decimal(row.qty)
+            old_val = Decimal(before) * Decimal(item.cost_price or 0)
+            new_qty = Decimal(before) + qty
+            new_avg = ((old_val + qty * Decimal(row.rate)) / new_qty).quantize(Decimal("0.0001")) if new_qty > 0 else Decimal(row.rate)
+            StockLedgerEntry.objects.create(
+                company=company, posting_date=date, item=item, warehouse=wh,
+                qty_change=qty, valuation_rate=Decimal(row.rate),
+                voucher_type="PurchaseInvoice", voucher_id=pur.pk,
+            )
+            item.cost_price = new_avg
+            item.save(update_fields=["cost_price"])
+            stock_amt += amt
+        else:
+            expense_amt += amt
+    rows = []
+    if stock_amt:
+        rows.append((acc(company, "Stock In Hand"), stock_amt, Decimal(0), party, f"Stock received {pur.name}"))
+    if expense_amt:
+        rows.append((acc(company, "Operating Expenses"), expense_amt, Decimal(0), party, f"Services {pur.name}"))
+    if pur.tax_amount:
+        rows.append((acc(company, "GST / Sales Tax Payable"), Decimal(pur.tax_amount), Decimal(0), party, f"Input tax {pur.name}"))
+    rows.append((acc(company, "Accounts Payable"), Decimal(0), Decimal(pur.grand_total), party, f"{pur.name}"))
+    for account, debit, credit, p_name, remark in rows:
+        GLEntry.objects.create(
+            company=company, posting_date=date, account=account,
+            debit=debit, credit=credit, voucher_type="PurchaseInvoice",
+            voucher_id=pur.pk, party=p_name, remarks=remark,
+        )
+    pur.supplier.opening_balance = (pur.supplier.opening_balance or 0) + pur.grand_total
+    pur.supplier.save(update_fields=["opening_balance"])
+
+
+@transaction.atomic
+def post_purchase_payment_gl(pay):
+    company = pay.company
+    pur = pay.purchase
+    date = pay.posting_date
+    gl_acc = {"cash": "Cash", "bank": "Bank", "card": "Bank", "wallet": "Mobile Wallet"}.get(pay.mode, "Cash")
+    party = pur.supplier.name
+    amount = pay.amount
+    GLEntry.objects.create(
+        company=company, posting_date=date, account=acc(company, "Accounts Payable"),
+        debit=amount, credit=0, voucher_type="PurchasePayment", voucher_id=pay.pk,
+        party=party, remarks=f"Payment {pur.name} ({pay.reference})",
+    )
+    GLEntry.objects.create(
+        company=company, posting_date=date, account=acc(company, gl_acc),
+        debit=0, credit=amount, voucher_type="PurchasePayment", voucher_id=pay.pk,
+        party=party, remarks=f"Payment {pur.name}",
+    )
+    pur.supplier.opening_balance = (pur.supplier.opening_balance or 0) - amount
+    pur.supplier.save(update_fields=["opening_balance"])
+    pur.paid_amount = (pur.paid_amount or 0) + amount
+    pur.status = "paid" if pur.paid_amount >= pur.grand_total else ("partly_paid" if pur.status != "draft" else "draft")
+    pur.save(update_fields=["paid_amount", "status"])

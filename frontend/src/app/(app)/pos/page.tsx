@@ -1,7 +1,7 @@
 "use client";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
-import { Banknote, CheckCircle2, Minus, Plus, Receipt, Search, ShoppingCart, Trash2 } from "lucide-react";
+import { Banknote, CheckCircle2, DoorClosed, DoorOpen, ListChecks, Minus, Pencil, Plus, Receipt, RefreshCw, Search, Send, ShoppingCart, Trash2 } from "lucide-react";
 import { api, fmt } from "@/lib/api";
 import { useApp } from "@/components/AppContext";
 import { Badge, Btn, Card, Empty, Field, Input, Modal, Select, Spinner } from "@/components/ui";
@@ -29,10 +29,58 @@ export default function POSPage() {
   const [tendered, setTendered] = useState("");
   const [busy, setBusy] = useState(false);
   const [done, setDone] = useState<any>(null);
+  const [session, setSession] = useState<any>(null);
+  const [openModal, setOpenModal] = useState(false);
+  const [closeModal, setCloseModal] = useState(false);
+  const [openingCash, setOpeningCash] = useState("0");
+  const [countedCash, setCountedCash] = useState("");
+  const [closingNote, setClosingNote] = useState("");
+  const [summary, setSummary] = useState<any>(null);
+  const [ordersOpen, setOrdersOpen] = useState(false);
+  const [orders, setOrders] = useState<any[]>([]);
+  const [corrId, setCorrId] = useState<number | null>(null);
+  const [corrNtn, setCorrNtn] = useState("");
+
+  const loadOrders = async () => {
+    try { const all = await api.get("/invoices/?is_pos=1"); setOrders((all || []).slice().reverse().slice(0, 40)); } catch { setOrders([]); }
+  };
+  const openOrders = () => { setOrdersOpen(true); loadOrders(); };
+  const resendOrder = async (id: number) => {
+    try { const r = await api.post(`/invoices/${id}/send_to_fbr/`); toast(r.ok ? "Accepted by FBR" : "FBR responded — see status", r.ok ? "ok" : "err"); loadOrders(); }
+    catch (e: any) { toast(e.message, "err"); }
+  };
+  const correctResend = async (id: number) => {
+    try {
+      const r = await api.post(`/invoices/${id}/update_fbr_fields/`, { buyer_ntn_cnic: corrNtn, send: 1 });
+      toast(r.ok ? "Corrected & accepted by FBR" : "Saved — FBR responded with a fault", r.ok ? "ok" : "err");
+      setCorrId(null); loadOrders();
+    } catch (e: any) { toast(e.message, "err"); }
+  };
   const searchRef = useRef<HTMLInputElement>(null);
 
+  const loadSession = () => api.get("/pos-sessions/current/").then((s) => {
+    setSession(s);
+    if (!s) setOpenModal(true);
+  }).catch(() => {});
   const load = () => api.get("/items/?active=true").then(setItems).catch(() => setItems([]));
-  useEffect(() => { if (company) { setItems(null); load(); } }, [company]);
+  useEffect(() => { if (company) { setItems(null); setSession(null); load(); loadSession(); } }, [company]);
+
+  const openSession = async () => {
+    setBusy(true);
+    try {
+      const s = await api.post("/pos-sessions/", { opening_cash: openingCash || "0" });
+      setSession(s); setOpenModal(false); toast(`POS session #${s.id} opened`);
+    } catch (e: any) { toast(e.message, "err"); }
+    setBusy(false);
+  };
+  const closeSession = async () => {
+    setBusy(true);
+    try {
+      const s = await api.post(`/pos-sessions/${session.id}/close/`, { counted_cash: countedCash || "0", closing_note: closingNote });
+      setSummary(s); setSession(null); setCloseModal(false); setClosingNote(""); toast("Session closed");
+    } catch (e: any) { toast(e.message, "err"); }
+    setBusy(false);
+  };
   useEffect(() => { const h = () => load(); window.addEventListener("company-changed", h); return () => window.removeEventListener("company-changed", h); }, [company]);
 
   const visible = useMemo(() => (items || []).filter((i) => !q || i.name.toLowerCase().includes(q.toLowerCase()) || i.code.toLowerCase().includes(q.toLowerCase()) || (i.barcode || "").includes(q)), [items, q]);
@@ -61,7 +109,10 @@ export default function POSPage() {
       setDone(r);
       setCart([]);
       setTendered("");
-    } catch (e: any) { toast(e.message, "err"); }
+    } catch (e: any) {
+      toast(e.message, "err");
+      if ((e.message || "").includes("No open POS session")) setOpenModal(true);
+    }
     setBusy(false);
   };
   const tendersTotal = (t: string, g: number) => Math.max(Number(t) || 0, g).toFixed(2);
@@ -70,7 +121,24 @@ export default function POSPage() {
   if (!items) return <Spinner label="Loading catalog…" />;
 
   return (
-    <div className="grid lg:grid-cols-[1fr_390px] gap-5 items-start">
+    <div className="space-y-4">
+      {/* session bar */}
+      <div className="flex items-center justify-between flex-wrap gap-2 card px-4 py-2.5">
+        <div className="text-[13px] text-[var(--muted)]">
+          {session ? (
+            <>Session <b className="text-[var(--text)]">#{session.id}</b> · opened {new Date(session.opened_at).toLocaleTimeString()} by {session.user_name} · drawer start <b className="text-[var(--text)]">{fmt.money(session.opening_cash)}</b> · expected <b className="text-[var(--ok)]">{fmt.money(session.expected_cash)}</b></>
+          ) : <span className="text-[var(--warn)] font-semibold">No open POS session — open one to sell</span>}
+        </div>
+        <div className="flex items-center gap-2">
+          <Btn variant="ghost" size="sm" onClick={openOrders}><ListChecks size={14} /> Orders</Btn>
+          {session ? (
+            <Btn variant="outline" size="sm" onClick={() => { setCountedCash(String(session.expected_cash ?? "")); setCloseModal(true); }}><DoorClosed size={14} /> Close session</Btn>
+          ) : (
+            <Btn size="sm" onClick={() => setOpenModal(true)}><DoorOpen size={14} /> Open session</Btn>
+          )}
+        </div>
+      </div>
+      <div className="grid lg:grid-cols-[1fr_390px] gap-5 items-start">
       {/* products */}
       <div className="space-y-4">
         <div className="relative">
@@ -185,6 +253,103 @@ export default function POSPage() {
           </div>
         ) : null}
       </Modal>
+      {/* open session modal */}
+      <Modal open={openModal} onClose={() => (session ? setOpenModal(false) : null)} title={<span className="flex items-center gap-2"><DoorOpen size={19} className="text-[var(--primary)]" /> Open POS session</span>}>
+        <div className="space-y-4">
+          <p className="text-[13px] text-[var(--muted)]">Count the cash in your drawer before selling. The till is tracked from this amount.</p>
+          <Field label="Opening cash in drawer">
+            <Input type="number" step="any" autoFocus value={openingCash} onChange={(e) => setOpeningCash(e.target.value)} />
+          </Field>
+          <Btn className="w-full" size="lg" onClick={openSession} loading={busy}><DoorOpen size={16} /> Start selling</Btn>
+        </div>
+      </Modal>
+
+      {/* close session modal */}
+      <Modal open={closeModal} onClose={() => setCloseModal(false)} title={<span className="flex items-center gap-2"><DoorClosed size={19} className="text-[var(--warn)]" /> Close session #{session?.id}</span>}>
+        <div className="space-y-4">
+          {session ? (
+            <div className="rounded-[10px] bg-[var(--bg-soft)] border border-[var(--border)] p-3.5 text-sm space-y-1">
+              <div className="flex justify-between"><span className="text-[var(--muted)]">Opening cash</span><b>{fmt.money(session.opening_cash)}</b></div>
+              <div className="flex justify-between"><span className="text-[var(--muted)]">Cash sales ({session.payments_by_mode?.cash ? "" : "0"})</span><b>{fmt.money(session.payments_by_mode?.cash || 0)}</b></div>
+              <div className="flex justify-between border-t border-[var(--border)] pt-1.5 mt-1"><span className="text-[var(--muted)]">System cash expected</span><b className="text-[var(--ok)]">{fmt.money(session.expected_cash)}</b></div>
+              <div className="flex justify-between text-[12px]"><span className="text-[var(--muted)]">Invoices · FBR not sent</span><span>{session.invoice_count} · {session.fbr_not_sent}</span></div>
+            </div>
+          ) : null}
+          <Field label="Counted cash in drawer *" hint="We'll compute the variance against the system amount">
+            <Input type="number" step="any" autoFocus value={countedCash} onChange={(e) => setCountedCash(e.target.value)} />
+          </Field>
+          <Field label="Closing note"><Input value={closingNote} onChange={(e) => setClosingNote(e.target.value)} placeholder="Optional — handover note" /></Field>
+          <Btn className="w-full" size="lg" variant="ok" onClick={closeSession} loading={busy} disabled={countedCash === ""}><DoorClosed size={16} /> Close session</Btn>
+        </div>
+      </Modal>
+
+      {/* closing summary modal */}
+      <Modal open={!!summary} onClose={() => setSummary(null)} title={<span className="flex items-center gap-2"><CheckCircle2 size={19} className="text-[var(--ok)]" /> Session #{summary?.id} closed</span>} wide>
+        {summary ? (
+          <div className="space-y-4">
+            <div className="grid grid-cols-3 gap-3 text-center">
+              <div className="rounded-[10px] bg-[var(--bg-soft)] p-3"><div className="text-[11px] uppercase font-bold text-[var(--muted)]">Invoices</div><div className="text-[20px] font-extrabold">{summary.invoice_count}</div></div>
+              <div className="rounded-[10px] bg-[var(--bg-soft)] p-3"><div className="text-[11px] uppercase font-bold text-[var(--muted)]">Sales total</div><div className="text-[20px] font-extrabold text-grad">{fmt.money(summary.sales_total)}</div></div>
+              <div className="rounded-[10px] bg-[var(--bg-soft)] p-3"><div className="text-[11px] uppercase font-bold text-[var(--muted)]">FBR pending</div><div className={`text-[20px] font-extrabold ${summary.fbr_not_sent ? "text-[var(--warn)]" : "text-[var(--ok)]"}`}>{summary.fbr_not_sent}</div></div>
+            </div>
+            <div className="rounded-[10px] border border-[var(--border)] overflow-hidden">
+              <table className="w-full text-sm">
+                <tbody>
+                  <tr className="border-b border-[var(--border)]"><td className="px-4 py-2.5 text-[var(--muted)]">Opening cash</td><td className="px-4 py-2.5 text-right font-bold">{fmt.money(summary.opening_cash)}</td></tr>
+                  {Object.entries(summary.payments_by_mode || {}).map(([m, v]: any) => (
+                    <tr key={m} className="border-b border-[var(--border)]"><td className="px-4 py-2.5 text-[var(--muted)] capitalize">{m} sales</td><td className="px-4 py-2.5 text-right font-bold">{fmt.money(v)}</td></tr>
+                  ))}
+                  <tr className="border-b border-[var(--border)] bg-[var(--bg-soft)]"><td className="px-4 py-2.5 font-bold">System cash expected</td><td className="px-4 py-2.5 text-right font-extrabold">{fmt.money(summary.expected_cash)}</td></tr>
+                  <tr className="border-b border-[var(--border)]"><td className="px-4 py-2.5 text-[var(--muted)]">Counted cash</td><td className="px-4 py-2.5 text-right font-bold">{fmt.money(summary.counted_cash)}</td></tr>
+                  <tr><td className="px-4 py-2.5 text-[var(--muted)]">Variance</td>
+                    <td className={`px-4 py-2.5 text-right font-extrabold ${summary.variance === 0 ? "text-[var(--ok)]" : (summary.variance || 0) > 0 ? "text-[var(--accent)]" : "text-[var(--danger)]"}`}>
+                      {fmt.money(summary.variance || 0)}{(summary.variance || 0) !== 0 ? ((summary.variance || 0) > 0 ? " over" : " short") : " ✓"}
+                    </td></tr>
+                </tbody>
+              </table>
+            </div>
+            {summary.closing_note ? <p className="text-[12.5px] text-[var(--muted)]">Note: {summary.closing_note}</p> : null}
+            <Btn className="w-full" onClick={() => setSummary(null)}>Done — ready for next session</Btn>
+          </div>
+        ) : null}
+      </Modal>
+
+      {/* Orders history — FBR status, refresh, resend, correct & resend */}
+      <Modal open={ordersOpen} onClose={() => setOrdersOpen(false)} title={<span className="flex items-center gap-2"><ListChecks size={19} className="text-[var(--primary)]" /> POS Orders & FBR status</span>} wide>
+        <div className="flex justify-between items-center mb-3">
+          <div className="text-[12px] text-[var(--muted)]">{orders.length} recent POS orders</div>
+          <Btn variant="ghost" size="sm" onClick={loadOrders}><RefreshCw size={14} /> Refresh</Btn>
+        </div>
+        <div className="space-y-2 max-h-[58vh] overflow-auto pr-1">
+          {orders.length === 0 ? <Empty title="No POS orders yet" sub="Checkout a sale to see it here." /> : orders.map((o: any) => (
+            <div key={o.id} className="rounded-[10px] border border-[var(--border)] bg-[var(--bg-soft)] px-3.5 py-2.5">
+              <div className="flex items-center gap-3 flex-wrap">
+                <div>
+                  <div className="font-bold text-[13.5px]">{o.name || `Draft #${o.id}`}</div>
+                  <div className="text-[11px] text-[var(--muted)]">{o.customer_name} · {fmt.date(o.posting_date)} · <b className="text-[var(--text)]">{fmt.money(o.grand_total)}</b></div>
+                </div>
+                <div className="ml-auto flex items-center gap-1.5">
+                  {o.fbr_invoice_number
+                    ? <Badge color="text-[var(--ok)]">FBR #{o.fbr_invoice_number}</Badge>
+                    : o.fbr_error ? <Badge color="text-[var(--danger)]">FBR fault</Badge> : <Badge>not sent</Badge>}
+                  <Btn variant="ghost" size="sm" onClick={() => router.push(`/invoices/${o.id}`)} title="Open / print"><Receipt size={13} /></Btn>
+                  <Btn variant="ghost" size="sm" onClick={() => { setCorrId(corrId === o.id ? null : o.id); setCorrNtn(o.buyer_ntn_cnic || ""); }} title="Correct FBR fields"><Pencil size={13} /></Btn>
+                  {!o.fbr_invoice_number ? <Btn variant="outline" size="sm" onClick={() => resendOrder(o.id)} title="Resend to FBR"><Send size={13} /> Resend</Btn> : null}
+                </div>
+              </div>
+              {corrId === o.id ? (
+                <div className="flex items-end gap-2 mt-2.5 pt-2.5 border-t border-[var(--border)]">
+                  <Field label="Buyer NTN / CNIC (FBR field)" className="flex-1">
+                    <Input value={corrNtn} onChange={(e) => setCorrNtn(e.target.value)} placeholder="13-digit NTN/CNIC or 0000000000000" />
+                  </Field>
+                  <Btn size="sm" onClick={() => correctResend(o.id)}><Send size={13} /> Save & Resend</Btn>
+                </div>
+              ) : null}
+            </div>
+          ))}
+        </div>
+      </Modal>
+      </div>
     </div>
   );
 }

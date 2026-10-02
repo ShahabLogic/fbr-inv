@@ -34,10 +34,10 @@ export default function DashboardPage() {
       </div>
 
       <div className="grid grid-cols-2 xl:grid-cols-4 gap-4">
-        <Stat accent label="Sales Today" value={fmt.money(k.sales_today, data.company.currency)} sub={`${k.invoices_today} invoice(s)`} icon={<ShoppingCart size={17} />} />
-        <Stat label="Sales This Month" value={fmt.money(k.sales_month, data.company.currency)} sub={`${k.invoices_month} invoice(s)`} icon={<CircleDollarSign size={17} />} />
-        <Stat label="Receivables" value={fmt.money(k.receivables, data.company.currency)} sub="Customer ledger balance" icon={<HandCoins size={17} />} />
-        <Stat label="FBR Sent" value={`${k.fbr_sent} invoices`} sub={`${k.customers} customers · ${k.items} items`} icon={<FileText size={17} />} />
+        <Link href="/reports" title="Open Sales report"><Stat accent label="Sales Today" value={fmt.money(k.sales_today, data.company.currency)} sub={`${k.invoices_today} invoice(s)`} icon={<ShoppingCart size={17} />} /></Link>
+        <Link href="/reports" title="Open Sales report"><Stat label="Sales This Month" value={fmt.money(k.sales_month, data.company.currency)} sub={`${k.invoices_month} invoice(s)`} icon={<CircleDollarSign size={17} />} /></Link>
+        <Link href="/customers" title="Open Customers — receivables"><Stat label="Receivables" value={fmt.money(k.receivables, data.company.currency)} sub="Customer ledger balance" icon={<HandCoins size={17} />} /></Link>
+        <Link href="/fbr" title="Open FBR Center — send queue"><Stat label="FBR Sent" value={`${k.fbr_sent} invoices`} sub={`${k.customers} customers · ${k.items} items`} icon={<FileText size={17} />} /></Link>
       </div>
 
       <div className="grid lg:grid-cols-3 gap-4">

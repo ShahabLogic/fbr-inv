@@ -6,5 +6,4 @@ qrcode>=7.4
 pillow>=10.0
 python-barcode>=0.15
 requests>=2.31
-dj-database-url>=2.1
-psycopg2-binary>=2.9
+gunicorn>=21.0

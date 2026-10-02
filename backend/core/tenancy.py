@@ -71,6 +71,16 @@ def require_role(tenant_viewset, *roles):
         raise PermissionDenied(f"Requires role: {'/'.join(roles)}")
 
 
+def require_role_simple(request, company, *roles):
+    """Role check given a request + company directly (not a viewset)."""
+    m = TenantUser.objects.filter(user=request.user, company=company).first()
+    if not m:
+        raise PermissionDenied("Not a member of this workspace")
+    if m.role not in roles:
+        raise PermissionDenied(f"Requires role: {'/'.join(roles)}")
+    return m
+
+
 def sign_public_token(company_id: int, invoice_id: int) -> str:
     from django.core.signing import dumps
 

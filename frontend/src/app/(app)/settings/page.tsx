@@ -3,7 +3,15 @@ import { useEffect, useState } from "react";
 import { Building2, UserPlus } from "lucide-react";
 import { api } from "@/lib/api";
 import { useApp } from "@/components/AppContext";
-import { Badge, Banner, Btn, Card, Field, Input, Spinner, Tabs } from "@/components/ui";
+import { Badge, Banner, Btn, Card, Field, Input, Spinner, Switch, Tabs } from "@/components/ui";
+import { Select, Modal } from "@/components/ui";
+
+const BASIS_OPTS: [string, string][] = [
+  ["sales_value", "Sales value"],
+  ["retail_price", "Retail price (MRP) × qty"],
+  ["fixed_notified", "Fixed / notified value"],
+  ["manual", "Manual taxable value"],
+];
 
 export default function SettingsPage() {
   const { company, refreshMe, toast, me, setCompany } = useApp();
@@ -20,6 +28,7 @@ export default function SettingsPage() {
     try {
       await api.patch(`/companies/${company!.id}/`, {
         name: co.name, abbr: co.abbr, business_name: co.business_name, ntn_cnic: co.ntn_cnic,
+        bank_details: co.bank_details || "", letterhead_text: co.letterhead_text || "",
         province: co.province, address: co.address, phone: co.phone, invoice_prefix: co.invoice_prefix, logo_text: co.logo_text,
       });
       await refreshMe();
@@ -63,6 +72,8 @@ export default function SettingsPage() {
             <Field label="Logo text (2 chars)"><Input value={co.logo_text || ""} maxLength={2} disabled={!canEdit} onChange={(e) => setCo({ ...co, logo_text: e.target.value })} /></Field>
             <Field label="Phone"><Input value={co.phone || ""} disabled={!canEdit} onChange={(e) => setCo({ ...co, phone: e.target.value })} /></Field>
             <Field label="Address" className="md:col-span-2"><Input value={co.address || ""} disabled={!canEdit} onChange={(e) => setCo({ ...co, address: e.target.value })} /></Field>
+            <Field label="Letterhead strap (invoice print)" hint="Shown under the company name when the Letterhead toggle is on"><Input value={co.letterhead_text || ""} disabled={!canEdit} onChange={(e) => setCo({ ...co, letterhead_text: e.target.value })} placeholder="e.g. MM Alam Road, Lahore · 042-35770000 · GST Reg. 1234567" /></Field>
+            <Field label="Bank details block (invoice print)" hint="Shown in the totals area when the Bank toggle is on"><Input value={co.bank_details || ""} disabled={!canEdit} onChange={(e) => setCo({ ...co, bank_details: e.target.value })} placeholder="e.g. MCB Bank · IBAN PK36MCBL… · Title: Demo Retail Co (Pvt) Ltd" /></Field>
           </div>
           {canEdit ? <div className="flex justify-end mt-5"><Btn onClick={save} loading={busy === "co"}>Save profile</Btn></div> : null}
         </Card>
@@ -112,17 +123,25 @@ function TaxProfilesTab() {
   const [form, setForm] = useState<any>({});
   const [busy, setBusy] = useState(false);
 
+  const [sroSchedules, setSroSchedules] = useState<any[]>([]);
+  const [sroItems, setSroItems] = useState<any[]>([]);
+
   const load = () => Promise.all([api.get("/tax-profiles/"), api.get("/fbr/masters/?limit=50")])
-    .then(([r, m]) => { setRows(r); setSaleTypes(m.sale_types); }).catch(() => setRows([]));
+    .then(([r, m]) => { setRows(r); setSaleTypes(m.sale_types); setSroSchedules(m.sro_schedules || []); setSroItems(m.sro_items || []); }).catch(() => setRows([]));
   useEffect(() => { if (company) { setRows(null); load(); } }, [company]);
 
-  const startNew = () => { setEditing(null); setForm({ name: "", basis: "sales_value", sales_tax_rate: 18, further_tax_rate: 0, extra_tax_rate: 0, requires_retail_price: false, sale_type: "", description: "" }); setOpen(true); };
-  const startEdit = (p: any) => { setEditing(p); setForm({ name: p.name, basis: p.basis, sales_tax_rate: p.sales_tax_rate, further_tax_rate: p.further_tax_rate, extra_tax_rate: p.extra_tax_rate, requires_retail_price: p.requires_retail_price, sale_type: p.sale_type || "", description: p.description }); setOpen(true); };
+  const BLANK = { name: "", enabled: true, basis: "sales_value", sales_tax_rate: 18, further_tax_rate: 0, extra_tax_rate: 0, fed_rate: 0,
+    further_basis: "sales_value", extra_basis: "sales_value", fed_basis: "sales_value",
+    requires_retail_price: false, requires_fixed_notified: false, requires_sro_fields: false,
+    default_sro_schedule: "", default_sro_item: "", sale_type: "", description: "" };
+
+  const startNew = () => { setEditing(null); setForm({ ...BLANK }); setOpen(true); };
+  const startEdit = (p: any) => { setEditing(p); setForm({ ...BLANK, ...Object.fromEntries(Object.keys(BLANK).map((k) => [k, p[k] ?? BLANK[k as keyof typeof BLANK]])) }); setOpen(true); };
 
   const save = async () => {
     setBusy(true);
     try {
-      const body = { ...form, sale_type: form.sale_type || null };
+      const body = { ...form, sale_type: form.sale_type || null, default_sro_schedule: form.default_sro_schedule || null, default_sro_item: form.default_sro_item || null };
       if (editing) await api.patch(`/tax-profiles/${editing.id}/`, body);
       else await api.post("/tax-profiles/", body);
       toast("Tax profile saved");
@@ -147,7 +166,7 @@ function TaxProfilesTab() {
             <div className="font-bold">{p.name}</div>
             <div className="mt-2 space-y-1 text-[13px] text-[var(--muted)]">
               <div>Basis: <b className="text-[var(--text)]">{BASIS_LBL[p.basis] || p.basis}</b></div>
-              <div>Sales tax: <b className="text-[var(--accent)]">{p.sales_tax_rate}%</b>{p.further_tax_rate ? <> · Further: <b>{p.further_tax_rate}%</b></> : null}{p.extra_tax_rate ? <> · Extra: <b>{p.extra_tax_rate}%</b></> : null}</div>
+              <div>Sales tax: <b className="text-[var(--accent)]">{p.sales_tax_rate}%</b>{p.fed_rate ? <> · FED: <b>{p.fed_rate}%</b></> : null}{p.further_tax_rate ? <> · Further: <b>{p.further_tax_rate}%</b></> : null}{p.extra_tax_rate ? <> · Extra: <b>{p.extra_tax_rate}%</b></> : null}{p.enabled === false ? <> · <span className="text-[var(--danger)] font-bold">disabled</span></> : null}</div>
               <div>Sale type: {p.sale_type_name || "—"}</div>
               <p className="text-[12px] pt-1">{p.description}</p>
             </div>
@@ -155,7 +174,7 @@ function TaxProfilesTab() {
         ))}
       </div>
 
-      <Modal open={open} onClose={() => setOpen(false)} title={editing ? `Edit ${editing.name}` : "New Tax Profile"}>
+      <Modal open={open} onClose={() => setOpen(false)} title={editing ? `Edit ${editing.name}` : "New Tax Profile"} wide>
         <div className="space-y-4">
           <Field label="Profile name *"><Input value={form.name || ""} onChange={(e) => setForm({ ...form, name: e.target.value })} /></Field>
           <div className="grid grid-cols-2 gap-4">
@@ -164,6 +183,7 @@ function TaxProfilesTab() {
                 <option value="sales_value">Sales value</option>
                 <option value="retail_price">3rd Schedule — retail price × qty</option>
                 <option value="fixed_notified">Fixed / notified value</option>
+                <option value="manual">Manual taxable value</option>
               </Select>
             </Field>
             <Field label="Sale Type (FBR)">
@@ -173,8 +193,30 @@ function TaxProfilesTab() {
               </Select>
             </Field>
             <Field label="Sales tax %"><Input type="number" step="any" value={form.sales_tax_rate} onChange={(e) => setForm({ ...form, sales_tax_rate: Number(e.target.value) })} /></Field>
+            <Field label="FED %"><Input type="number" step="any" value={form.fed_rate} onChange={(e) => setForm({ ...form, fed_rate: Number(e.target.value) })} /></Field>
             <Field label="Further tax %"><Input type="number" step="any" value={form.further_tax_rate} onChange={(e) => setForm({ ...form, further_tax_rate: Number(e.target.value) })} /></Field>
             <Field label="Extra tax %"><Input type="number" step="any" value={form.extra_tax_rate} onChange={(e) => setForm({ ...form, extra_tax_rate: Number(e.target.value) })} /></Field>
+            <Field label="Further tax base"><Select value={form.further_basis} onChange={(e) => setForm({ ...form, further_basis: e.target.value })}>{BASIS_OPTS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}</Select></Field>
+            <Field label="Extra tax base"><Select value={form.extra_basis} onChange={(e) => setForm({ ...form, extra_basis: e.target.value })}>{BASIS_OPTS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}</Select></Field>
+            <Field label="FED base"><Select value={form.fed_basis} onChange={(e) => setForm({ ...form, fed_basis: e.target.value })}>{BASIS_OPTS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}</Select></Field>
+            <Field label="Default SRO schedule">
+              <Select value={form.default_sro_schedule || ""} onChange={(e) => setForm({ ...form, default_sro_schedule: e.target.value })}>
+                <option value="">—</option>
+                {sroSchedules.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
+              </Select>
+            </Field>
+            <Field label="Default SRO item serial">
+              <Select value={form.default_sro_item || ""} onChange={(e) => setForm({ ...form, default_sro_item: e.target.value })}>
+                <option value="">—</option>
+                {sroItems.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
+              </Select>
+            </Field>
+          </div>
+          <div className="grid grid-cols-2 gap-2.5">
+            <Switch checked={!!form.enabled} onChange={(v) => setForm({ ...form, enabled: v })} label="Enabled (usable on invoice lines)" />
+            <Switch checked={!!form.requires_retail_price} onChange={(v) => setForm({ ...form, requires_retail_price: v })} label="Requires retail price / MRP" />
+            <Switch checked={!!form.requires_fixed_notified} onChange={(v) => setForm({ ...form, requires_fixed_notified: v })} label="Requires fixed / notified value" />
+            <Switch checked={!!form.requires_sro_fields} onChange={(v) => setForm({ ...form, requires_sro_fields: v })} label="Requires SRO schedule & serial" />
           </div>
           <Field label="Description"><Input value={form.description || ""} onChange={(e) => setForm({ ...form, description: e.target.value })} /></Field>
           <div className="flex justify-end gap-2">

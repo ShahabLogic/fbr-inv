@@ -1,10 +1,10 @@
 "use client";
 import { useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
-import { ArrowLeft, Plus, Save, Send, Trash2 } from "lucide-react";
+import { ArrowLeft, BookOpen, PackagePlus, Plus, Save, Send, Trash2, UserPlus } from "lucide-react";
 import { api, fmt } from "@/lib/api";
 import { useApp } from "@/components/AppContext";
-import { Banner, Btn, Card, Field, Input, Select, Spinner } from "@/components/ui";
+import { Banner, Btn, Card, Field, Input, Modal, Select, Spinner } from "@/components/ui";
 import type { Customer, FBRMasters, Item } from "@/lib/types";
 
 type Line = {
@@ -12,9 +12,10 @@ type Line = {
   uom: number | null; hs_code: number | null; sale_type: number | null;
   sro_schedule_no: number | null; sro_item_sno: number | null;
   tax_basis: string; retail_price: number; st: number; ft: number; et: number;
+  batch: string; mfg_date: string; exp_date: string;
 };
 
-const emptyLine = (key: number): Line => ({ key, item: "", description: "", qty: 1, rate: 0, uom: null, hs_code: null, sale_type: null, sro_schedule_no: null, sro_item_sno: null, tax_basis: "", retail_price: 0, st: 0, ft: 0, et: 0 });
+const emptyLine = (key: number): Line => ({ key, item: "", description: "", qty: 1, rate: 0, uom: null, hs_code: null, sale_type: null, sro_schedule_no: null, sro_item_sno: null, tax_basis: "", retail_price: 0, st: 0, ft: 0, et: 0, batch: "", mfg_date: "", exp_date: "" });
 
 function lineCalc(l: Line) {
   const net = l.qty * l.rate;
@@ -34,6 +35,33 @@ export default function NewInvoicePage() {
   const [masters, setMasters] = useState<FBRMasters | null>(null);
   const [form, setForm] = useState({ customer: "", posting_date: new Date().toISOString().slice(0, 10), due_date: "", kind: "sale", discount: 0, remarks: "" });
   const [scenario, setScenario] = useState("");
+  const [scenIndexOpen, setScenIndexOpen] = useState(false);
+  const [scenQ, setScenQ] = useState("");
+  const [newCustOpen, setNewCustOpen] = useState(false);
+  const [nc, setNc] = useState({ name: "", tax_id: "", phone: "" });
+  const [newItemOpen, setNewItemOpen] = useState(false);
+  const [ni, setNi] = useState({ name: "", code: "", sale_price: "" });
+
+  const quickAddCustomer = async () => {
+    if (!nc.name) return toast("Name required", "err");
+    try {
+      const c = await api.post("/customers/", { name: nc.name, tax_id: nc.tax_id, phone: nc.phone });
+      const fresh = await api.get("/customers/"); setCustomers(fresh);
+      setForm((f) => ({ ...f, customer: String(c.id) }));
+      setNewCustOpen(false); setNc({ name: "", tax_id: "", phone: "" });
+      toast(`Customer "${c.name}" created & selected`);
+    } catch (e: any) { toast(e.message, "err"); }
+  };
+  const quickAddItem = async () => {
+    if (!ni.name) return toast("Item name required", "err");
+    try {
+      const code = ni.code || `ITM-${String(Date.now()).slice(-6)}`;
+      const it = await api.post("/items/", { name: ni.name, code, sale_price: Number(ni.sale_price || 0), is_stock: false });
+      const fresh = await api.get("/items/?active=true"); setItems(fresh);
+      setNewItemOpen(false); setNi({ name: "", code: "", sale_price: "" });
+      toast(`Item "${it.name}" created — pick it in a line`);
+    } catch (e: any) { toast(e.message, "err"); }
+  };
   const [invType, setInvType] = useState("");
   const [lines, setLines] = useState<Line[]>([emptyLine(1)]);
   const [hsSearch, setHsSearch] = useState<Record<number, string>>({});
@@ -84,6 +112,7 @@ export default function NewInvoicePage() {
           uom: l.uom, hs_code: l.hs_code, sale_type: l.sale_type,
           sro_schedule_no: l.sro_schedule_no, sro_item_sno: l.sro_item_sno,
           tax_basis: l.tax_basis, retail_price: String(l.retail_price || 0),
+          batch: l.batch || "", mfg_date: l.mfg_date || null, exp_date: l.exp_date || null,
           sales_tax_rate: l.st, further_tax_rate: l.ft, extra_tax_rate: l.et,
         })),
       };
@@ -115,10 +144,13 @@ export default function NewInvoicePage() {
       <Card>
         <div className="grid md:grid-cols-4 gap-4">
           <Field label="Customer *">
-            <Select value={form.customer} onChange={(e) => setForm({ ...form, customer: e.target.value })}>
-              <option value="">— Select —</option>
-              {customers.map((c) => <option key={c.id} value={c.id}>{c.name}{c.tax_id ? ` · ${c.tax_id}` : ""}</option>)}
-            </Select>
+            <div className="flex gap-1.5">
+              <Select value={form.customer} onChange={(e) => setForm({ ...form, customer: e.target.value })}>
+                <option value="">— Select —</option>
+                {customers.map((c) => <option key={c.id} value={c.id}>{c.name}{c.tax_id ? ` · ${c.tax_id}` : ""}</option>)}
+              </Select>
+              <Btn variant="outline" size="sm" className="!px-2.5 self-stretch" title="Quick-add customer" onClick={() => setNewCustOpen(true)}><UserPlus size={15} /></Btn>
+            </div>
           </Field>
           <Field label="Invoice kind">
             <Select value={form.kind} onChange={(e) => setForm({ ...form, kind: e.target.value })}>
@@ -129,10 +161,13 @@ export default function NewInvoicePage() {
           <Field label="Posting date"><Input type="date" value={form.posting_date} onChange={(e) => setForm({ ...form, posting_date: e.target.value })} /></Field>
           <Field label="Due date"><Input type="date" value={form.due_date} onChange={(e) => setForm({ ...form, due_date: e.target.value })} /></Field>
           <Field label="FBR Scenario">
-            <Select value={scenario} onChange={(e) => setScenario(e.target.value)}>
-              <option value="">— default —</option>
-              {masters.scenarios.map((s) => <option key={s.id} value={s.id}>{s.scenario_id} — {s.detail}</option>)}
-            </Select>
+            <div className="flex gap-1.5">
+              <Select value={scenario} onChange={(e) => setScenario(e.target.value)}>
+                <option value="">— default —</option>
+                {masters.scenarios.map((s) => <option key={s.id} value={s.id}>{s.scenario_id} — {s.detail}</option>)}
+              </Select>
+              <Btn variant="outline" size="sm" className="!px-2.5 self-stretch" title="Scenario index (browse all 28)" onClick={() => setScenIndexOpen(true)}><BookOpen size={15} /></Btn>
+            </div>
           </Field>
           <Field label="FBR Document Type">
             <Select value={invType} onChange={(e) => setInvType(e.target.value)}>
@@ -150,6 +185,16 @@ export default function NewInvoicePage() {
               <span>Payer type: <b className="text-[var(--text)]">{cust.tax_payer_type_name || "—"}</b></span>
               <span>Province: <b className="text-[var(--text)]">{cust.buyer_province_name || "—"}</b></span>
               <span className="text-[11px]">→ auto-copied to the FBR payload on submit</span>
+            </div>
+          ) : null;
+        })()}
+        {(() => {
+          const scen = masters.scenarios.find((s: any) => String(s.id) === scenario);
+          return scen ? (
+            <div className="mt-3 rounded-[10px] border border-[var(--primary)]/30 bg-[var(--primary)]/5 px-4 py-3 text-[12px]">
+              <div className="font-bold text-[13px]">{scen.scenario_id} — {scen.detail}</div>
+              <p className="text-[var(--muted)] mt-1">{scen.guidance}</p>
+              {scen.sale_types?.length ? <div className="flex flex-wrap gap-1.5 mt-2">{scen.sale_types.map((st: string) => <Badge key={st}>{st}</Badge>)}</div> : null}
             </div>
           ) : null;
         })()}
@@ -218,6 +263,11 @@ export default function NewInvoicePage() {
                   <td>
                     <div className="text-[12px] font-bold">{fmt.money(c.tax)}</div>
                     <div className="text-[10px] text-[var(--muted)]">{l.st}%ST{l.ft ? ` +${l.ft}%FT` : ""}{l.et ? ` +${l.et}%ET` : ""}</div>
+                    <div className="flex gap-1 mt-1.5">
+                      <Input className="!text-[10.5px] !py-0.5 !px-1.5 w-[70px]" placeholder="Batch" title="Batch / Lot" value={l.batch} onChange={(e) => setLine(l.key, { batch: e.target.value })} />
+                      <Input className="!text-[10.5px] !py-0.5 !px-1.5" type="date" title="Mfg date" value={l.mfg_date} onChange={(e) => setLine(l.key, { mfg_date: e.target.value })} />
+                      <Input className="!text-[10.5px] !py-0.5 !px-1.5" type="date" title="Expiry date" value={l.exp_date} onChange={(e) => setLine(l.key, { exp_date: e.target.value })} />
+                    </div>
                   </td>
                   <td className="!text-right font-bold whitespace-nowrap">{fmt.money(c.total)}</td>
                   <td><button className="text-[var(--muted)] hover:text-[var(--danger)]" onClick={() => setLines(lines.length > 1 ? lines.filter((x) => x.key !== l.key) : lines)}><Trash2 size={15} /></button></td>
@@ -227,7 +277,10 @@ export default function NewInvoicePage() {
           </tbody>
         </table>
         <div className="p-4 border-t border-[var(--border)]">
-          <Btn variant="outline" size="sm" onClick={() => setLines([...lines, emptyLine(Date.now())])}><Plus size={14} /> Add line</Btn>
+          <div className="flex gap-2">
+            <Btn variant="ghost" size="sm" onClick={() => setNewItemOpen(true)} title="Quick-add catalog item"><PackagePlus size={14} /> New item</Btn>
+            <Btn variant="outline" size="sm" onClick={() => setLines([...lines, emptyLine(Date.now())])}><Plus size={14} /> Add line</Btn>
+          </div>
         </div>
       </Card>
 
@@ -254,6 +307,45 @@ export default function NewInvoicePage() {
           </div>
         </Card>
       </div>
+
+      {/* Scenario Index modal — browse all 28 FBR scenarios with guidance + allowed sale types */}
+      <Modal open={scenIndexOpen} onClose={() => setScenIndexOpen(false)} title="FBR Scenario Index — SN001–SN028" wide>
+        <Input autoFocus value={scenQ} onChange={(e) => setScenQ(e.target.value)} placeholder="Search by ID, description or sale type…" className="mb-3" />
+        <div className="space-y-2 max-h-[58vh] overflow-auto pr-1">
+          {masters.scenarios
+            .filter((s: any) => !scenQ || `${s.scenario_id} ${s.detail} ${s.guidance} ${(s.sale_types || []).join(" ")}`.toLowerCase().includes(scenQ.toLowerCase()))
+            .map((s: any) => (
+              <button key={s.id} onClick={() => { setScenario(String(s.id)); setScenIndexOpen(false); }} className="w-full text-left rounded-[10px] border border-[var(--border)] bg-[var(--bg-soft)] px-4 py-3 hover:border-[var(--primary)] transition-colors">
+                <div className="flex items-center gap-2"><Badge>{s.scenario_id}</Badge><span className="font-bold text-[13.5px]">{s.detail}</span></div>
+                <p className="text-[12px] text-[var(--muted)] mt-1">{s.guidance}</p>
+                {s.sale_types?.length ? <div className="flex flex-wrap gap-1.5 mt-1.5">{s.sale_types.map((st: string) => <Badge key={st}>{st}</Badge>)}</div> : null}
+              </button>
+            ))}
+        </div>
+      </Modal>
+
+      {/* Quick-add customer */}
+      <Modal open={newCustOpen} onClose={() => setNewCustOpen(false)} title="Quick-add customer">
+        <div className="space-y-4">
+          <Field label="Name / business *"><Input autoFocus value={nc.name} onChange={(e) => setNc({ ...nc, name: e.target.value })} /></Field>
+          <Field label="NTN / CNIC" hint="Blank = unregistered buyer"><Input value={nc.tax_id} onChange={(e) => setNc({ ...nc, tax_id: e.target.value })} placeholder="1234567-1" /></Field>
+          <Field label="Phone"><Input value={nc.phone} onChange={(e) => setNc({ ...nc, phone: e.target.value })} /></Field>
+          <div className="flex justify-end gap-2"><Btn variant="ghost" onClick={() => setNewCustOpen(false)}>Cancel</Btn><Btn onClick={quickAddCustomer} disabled={!nc.name}><UserPlus size={14} /> Create & select</Btn></div>
+        </div>
+      </Modal>
+
+      {/* Quick-add item */}
+      <Modal open={newItemOpen} onClose={() => setNewItemOpen(false)} title="Quick-add catalog item">
+        <div className="space-y-4">
+          <Field label="Item name *"><Input autoFocus value={ni.name} onChange={(e) => setNi({ ...ni, name: e.target.value })} /></Field>
+          <div className="grid grid-cols-2 gap-4">
+            <Field label="Code" hint="Auto if blank"><Input value={ni.code} onChange={(e) => setNi({ ...ni, code: e.target.value })} placeholder="SKU-009" /></Field>
+            <Field label="Sale price"><Input type="number" step="any" value={ni.sale_price} onChange={(e) => setNi({ ...ni, sale_price: e.target.value })} placeholder="0" /></Field>
+          </div>
+          <Banner kind="info">Quick-added items are created as non-stock (service-style). Manage full details on the Items page.</Banner>
+          <div className="flex justify-end gap-2"><Btn variant="ghost" onClick={() => setNewItemOpen(false)}>Cancel</Btn><Btn onClick={quickAddItem} disabled={!ni.name}><PackagePlus size={14} /> Create item</Btn></div>
+        </div>
+      </Modal>
     </div>
   );
 }

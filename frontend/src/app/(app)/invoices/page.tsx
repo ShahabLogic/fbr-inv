@@ -2,7 +2,7 @@
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { Plus } from "lucide-react";
+import { Copy, Plus, Printer, Send } from "lucide-react";
 import { api, fmt } from "@/lib/api";
 import { useApp } from "@/components/AppContext";
 import { Badge, Btn, Spinner } from "@/components/ui";
@@ -10,9 +10,21 @@ import { DataTable, type Col } from "@/components/DataTable";
 import { statusColor, STATUS_LABEL, type Invoice } from "@/lib/types";
 
 export default function InvoicesPage() {
-  const { company } = useApp();
+  const { company, toast } = useApp();
   const router = useRouter();
   const [rows, setRows] = useState<Invoice[] | null>(null);
+
+  const quickSend = async (r: Invoice, e: React.MouseEvent) => {
+    e.stopPropagation();
+    try { const res = await api.post(`/invoices/${r.id}/send_to_fbr/`); toast(res.ok ? `FBR accepted — # ${res.fbr?.invoiceNumber || ""}` : "FBR responded with a fault — open invoice for details", res.ok ? "ok" : "err"); load(); }
+    catch (err: any) { toast(err.message, "err"); }
+  };
+  const quickClone = async (r: Invoice, e: React.MouseEvent) => {
+    e.stopPropagation();
+    if (!confirm(`Clone ${r.name || `draft #${r.id}`} into a new draft?`)) return;
+    try { const res = await api.post(`/invoices/${r.id}/clone/`); toast("Cloned to draft"); router.push(`/invoices/${res.id}`); }
+    catch (err: any) { toast(err.message, "err"); }
+  };
 
   const load = () => { setRows(null); api.get("/invoices/").then(setRows).catch(() => setRows([])); };
   useEffect(() => { if (company) load(); }, [company]);
@@ -29,6 +41,15 @@ export default function InvoicesPage() {
     { key: "total_tax", label: "Tax", render: (r) => <span className="text-[var(--muted)]">{fmt.money(r.total_tax)}</span> },
     { key: "grand_total", label: <div className="text-right w-full">Total</div>, render: (r) => <div className="text-right font-bold">{fmt.money(r.grand_total)}</div> },
     { key: "outstanding", label: <div className="text-right">Due</div>, render: (r) => <div className={`text-right font-semibold ${Number(r.outstanding) > 0 ? "text-[var(--warn)]" : "text-[var(--ok)]"}`}>{fmt.money(r.outstanding)}</div> },
+    { key: "id", label: <div className="text-right">Actions</div>, render: (r) => (
+      <div className="flex justify-end gap-1" onClick={(e) => e.stopPropagation()}>
+        {!r.fbr_invoice_number && (r.status === "submitted" || r.status === "paid" || r.status === "partly_paid") ? (
+          <Btn variant="ghost" size="sm" title="Send to FBR" onClick={(e) => quickSend(r, e as any)}><Send size={13} /></Btn>
+        ) : null}
+        <Btn variant="ghost" size="sm" title="Open / print" onClick={(e) => { e.stopPropagation(); router.push(`/invoices/${r.id}`); }}><Printer size={13} /></Btn>
+        <Btn variant="ghost" size="sm" title="Clone to draft" onClick={(e) => quickClone(r, e as any)}><Copy size={13} /></Btn>
+      </div>
+    ) },
   ];
 
   return (

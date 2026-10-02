@@ -82,3 +82,25 @@ export const statusColor: Record<string, string> = {
 export const STATUS_LABEL: Record<string, string> = {
   draft: "Draft", submitted: "Submitted", paid: "Paid", partly_paid: "Partly Paid", cancelled: "Cancelled",
 };
+export type Supplier = {
+  id: number; name: string; contact_person: string; phone: string; email: string;
+  address: string; ntn: string; opening_balance: string; is_active: boolean;
+  created_at: string; outstanding: number;
+};
+export type PurchaseInvoiceItem = {
+  id?: number; item: number | ""; item_code?: string; item_name?: string; is_stock?: boolean;
+  description: string; qty: string; rate: string; tax_rate: number;
+  net_amount?: string; tax_amount?: string; total_amount?: string;
+};
+export type PurchaseInvoice = {
+  id: number; name: string; supplier: number; supplier_name: string; supplier_invoice_no: string;
+  posting_date: string; due_date?: string | null; currency: string;
+  warehouse?: number | null; warehouse_name?: string;
+  status: "draft" | "submitted" | "partly_paid" | "paid" | "cancelled"; status_display: string;
+  net_total: string; tax_amount: string; grand_total: string; paid_amount: string; outstanding: string;
+  remarks: string; items: PurchaseInvoiceItem[]; created_at: string; submitted_at?: string | null;
+};
+export type PurchasePayment = {
+  id: number; purchase: number; purchase_name: string; supplier_name: string;
+  posting_date: string; mode: string; amount: string; reference: string; created_at: string;
+};

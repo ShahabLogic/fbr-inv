@@ -112,7 +112,7 @@ export function Empty({ title = "Nothing here yet", sub, action }: { title?: str
 
 export function Tabs({ tabs, active, onChange }: { tabs: string[]; active: string; onChange: (t: string) => void }) {
   return (
-    <div className="flex gap-1 bg-[var(--bg-soft)] border border-[var(--border)] rounded-[12px] p-1 w-fit mb-5">
+    <div className="flex flex-wrap gap-1 bg-[var(--bg-soft)] border border-[var(--border)] rounded-[12px] p-1 max-w-full mb-5">
       {tabs.map((t) => (
         <button key={t} onClick={() => onChange(t)}
           className={`px-4 py-2 rounded-[9px] text-[13px] font-semibold transition-all ${t === active ? "grad-primary text-white shadow" : "text-[var(--muted)] hover:text-[var(--text)]"}`}>

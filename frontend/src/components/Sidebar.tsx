@@ -3,8 +3,8 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useState } from "react";
 import {
-  Boxes, Building2, ChevronLeft, CircleDollarSign, Factory, FileBarChart2,
-  FileText, LayoutDashboard, Landmark, Package, Plug, Settings, ShoppingCart, Users, X,
+  BookOpen, Boxes, Building2, ChevronLeft, CircleDollarSign, Factory, FileBarChart2,
+  FileText, LayoutDashboard, Landmark, Package, Plug, Settings, ShoppingBag, ShoppingCart, Truck, Users, X,
 } from "lucide-react";
 import { useApp } from "./AppContext";
 
@@ -16,6 +16,10 @@ const NAV = [
   { group: "Sales", items: [
     { href: "/invoices", label: "Invoices", icon: FileText },
     { href: "/customers", label: "Customers", icon: Users },
+  ]},
+  { group: "Buying", items: [
+    { href: "/purchases", label: "Purchases", icon: ShoppingBag },
+    { href: "/suppliers", label: "Suppliers", icon: Truck },
   ]},
   { group: "Inventory", items: [
     { href: "/items", label: "Items & Catalog", icon: Package },
@@ -31,6 +35,9 @@ const NAV = [
   { group: "System", items: [
     { href: "/integrations", label: "Integrations", icon: Plug },
     { href: "/settings", label: "Settings", icon: Settings },
+  ]},
+  { group: "Support", items: [
+    { href: "/guide", label: "Usage Guide", icon: BookOpen },
   ]},
 ];
 

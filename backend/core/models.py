@@ -29,8 +29,12 @@ class Company(models.Model):
     email = models.EmailField(blank=True)
     currency = models.CharField(max_length=6, default="PKR")
     logo_text = models.CharField(max_length=20, blank=True, help_text="Short badge text for UI")
+    bank_details = models.TextField(blank=True, help_text="Optional bank-account block shown on invoice print when enabled")
+    letterhead_text = models.CharField(max_length=240, blank=True, help_text="Optional one-line letterhead strap (address/tagline) for invoice print")
     next_invoice_number = models.PositiveIntegerField(default=1)
     invoice_prefix = models.CharField(max_length=20, default="INV")
+    next_purchase_number = models.PositiveIntegerField(default=1)
+    purchase_prefix = models.CharField(max_length=20, default="PINV")
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:
@@ -93,6 +97,8 @@ class BuyerProvince(models.Model):
 class ScenarioID(models.Model):
     scenario_id = models.CharField(max_length=12, unique=True)
     detail = models.CharField(max_length=300, blank=True)
+    guidance = models.TextField(blank=True)
+    sale_types = models.JSONField(default=list, blank=True)  # allowed sale types for this scenario
 
     class Meta:
         ordering = ["scenario_id"]
@@ -164,6 +170,15 @@ class FBRSettings(models.Model):
     production_token = models.CharField(max_length=300, blank=True)
     auto_send_on_submit = models.BooleanField(default=False)
     seller_business_name = models.CharField(max_length=200, blank=True)
+    # upstream FBR Invoice Settings parity
+    ssl_applied = models.BooleanField(default=False)
+    auto_send_pos_on_submit = models.BooleanField(default=False)
+    apply_tax_withholding_on_pos = models.BooleanField(default=False)
+    default_tax_profile = models.ForeignKey("TaxProfile", on_delete=models.SET_NULL, null=True, blank=True)
+    allow_item_level_tax_profile = models.BooleanField(default=True)
+    validate_before_submit = models.BooleanField(default=True)
+    RETAIL_SRC = [("retail_price", "Item Retail Price / MRP"), ("sale_price", "Item Sale Price"), ("manual", "Manual Entry")]
+    retail_price_source = models.CharField(max_length=16, choices=RETAIL_SRC, default="retail_price")
 
     @property
     def active_url(self):
@@ -181,15 +196,26 @@ class TaxProfile(models.Model):
         ("sales_value", "Sales Value"),
         ("retail_price", "Retail Price / MRP"),
         ("fixed_notified", "Fixed / Notified Value"),
+        ("manual", "Manual Taxable Value"),
     ]
     company = models.ForeignKey(Company, on_delete=models.CASCADE, related_name="tax_profiles")
     name = models.CharField(max_length=80)
+    enabled = models.BooleanField(default=True)
     sale_type = models.ForeignKey(SaleType, on_delete=models.SET_NULL, null=True, blank=True)
     basis = models.CharField(max_length=20, choices=BASIS, default="sales_value")
     sales_tax_rate = models.FloatField(default=18.0)
     further_tax_rate = models.FloatField(default=0.0)
     extra_tax_rate = models.FloatField(default=0.0)
+    fed_rate = models.FloatField(default=0.0)
+    # per-component bases (upstream FBR Tax Profile parity)
+    further_basis = models.CharField(max_length=20, choices=BASIS, default="sales_value")
+    extra_basis = models.CharField(max_length=20, choices=BASIS, default="sales_value")
+    fed_basis = models.CharField(max_length=20, choices=BASIS, default="sales_value")
     requires_retail_price = models.BooleanField(default=False)
+    requires_fixed_notified = models.BooleanField(default=False)
+    requires_sro_fields = models.BooleanField(default=False)
+    default_sro_schedule = models.ForeignKey(SROScheduleNo, on_delete=models.SET_NULL, null=True, blank=True)
+    default_sro_item = models.ForeignKey(SROItemSNo, on_delete=models.SET_NULL, null=True, blank=True)
     description = models.CharField(max_length=300, blank=True)
 
     class Meta:
@@ -247,6 +273,7 @@ class Item(models.Model):
     cost_price = models.DecimalField(max_digits=14, decimal_places=4, default=0)  # moving avg
     retail_price = models.DecimalField(max_digits=14, decimal_places=2, default=0, help_text="MRP for 3rd-schedule")
     tax_profile = models.ForeignKey(TaxProfile, on_delete=models.SET_NULL, null=True, blank=True)
+    reorder_level = models.DecimalField(max_digits=14, decimal_places=3, default=0)
     image_emoji = models.CharField(max_length=8, blank=True, help_text="POS tile icon")
     is_active = models.BooleanField(default=True)
     created_at = models.DateTimeField(auto_now_add=True)
@@ -336,6 +363,7 @@ class Invoice(models.Model):
     currency = models.CharField(max_length=6, default="PKR")
     status = models.CharField(max_length=12, choices=STATUS, default="draft")
     is_pos = models.BooleanField(default=False)
+    session = models.ForeignKey("POSSession", on_delete=models.SET_NULL, null=True, blank=True, related_name="invoices")
     ref_invoice = models.ForeignKey("self", on_delete=models.SET_NULL, null=True, blank=True)
 
     # FBR fields (snapshot from customer/company at submission — overridable)
@@ -348,9 +376,11 @@ class Invoice(models.Model):
 
     fbr_invoice_number = models.CharField(max_length=60, blank=True)
     fbr_status = models.CharField(max_length=20, blank=True)
+    fbr_status_code = models.CharField(max_length=10, blank=True)
     fbr_response = models.JSONField(null=True, blank=True)
     fbr_sent_at = models.DateTimeField(null=True, blank=True)
     fbr_error = models.TextField(blank=True)
+    return_reason = models.TextField(blank=True)
 
     # money
     net_total = models.DecimalField(max_digits=16, decimal_places=2, default=0)
@@ -419,11 +449,18 @@ class InvoiceItem(models.Model):
     sales_tax_rate = models.FloatField(default=0.0)
     further_tax_rate = models.FloatField(default=0.0)
     extra_tax_rate = models.FloatField(default=0.0)
+    fed_rate = models.FloatField(default=0.0)
+    batch = models.CharField(max_length=60, blank=True)
+    mfg_date = models.DateField(null=True, blank=True)
+    exp_date = models.DateField(null=True, blank=True)
+    taxable_value = models.DecimalField(max_digits=16, decimal_places=2, default=0,
+                                        help_text="Manual taxable value for the whole line (manual basis)")
     # computed
     net_amount = models.DecimalField(max_digits=16, decimal_places=2, default=0)
     sales_tax = models.DecimalField(max_digits=14, decimal_places=2, default=0)
     further_tax = models.DecimalField(max_digits=14, decimal_places=2, default=0)
     extra_tax = models.DecimalField(max_digits=14, decimal_places=2, default=0)
+    fed = models.DecimalField(max_digits=14, decimal_places=2, default=0)
     total_tax = models.DecimalField(max_digits=14, decimal_places=2, default=0)
     gross_amount = models.DecimalField(max_digits=16, decimal_places=2, default=0)
 
@@ -508,3 +545,149 @@ class IntegrationLog(models.Model):
     response_status = models.PositiveIntegerField(null=True, blank=True)
     ok = models.BooleanField(default=False)
     created_at = models.DateTimeField(auto_now_add=True)
+
+
+# ------------------------------------------------------------ purchasing ---
+
+
+class Supplier(models.Model):
+    company = models.ForeignKey(Company, on_delete=models.CASCADE, related_name="suppliers")
+    name = models.CharField(max_length=160)
+    contact_person = models.CharField(max_length=120, blank=True)
+    phone = models.CharField(max_length=40, blank=True)
+    email = models.EmailField(blank=True)
+    address = models.TextField(blank=True)
+    ntn = models.CharField("NTN / CNIC", max_length=15, blank=True)
+    opening_balance = models.DecimalField(max_digits=14, decimal_places=2, default=0,
+                                          help_text="Running AP balance (positive = we owe them)")
+    is_active = models.BooleanField(default=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        unique_together = ("company", "name")
+        ordering = ["name"]
+
+    def __str__(self):
+        return self.name
+
+
+class PurchaseInvoice(models.Model):
+    STATUS = [
+        ("draft", "Draft"),
+        ("submitted", "Submitted"),
+        ("partly_paid", "Partly Paid"),
+        ("paid", "Paid"),
+        ("cancelled", "Cancelled"),
+    ]
+    company = models.ForeignKey(Company, on_delete=models.CASCADE, related_name="purchase_invoices")
+    name = models.CharField(max_length=30, blank=True)
+    supplier = models.ForeignKey(Supplier, on_delete=models.PROTECT, related_name="invoices")
+    supplier_invoice_no = models.CharField("Supplier's Bill No", max_length=60, blank=True)
+    posting_date = models.DateField()
+    due_date = models.DateField(null=True, blank=True)
+    currency = models.CharField(max_length=6, default="PKR")
+    warehouse = models.ForeignKey(Warehouse, on_delete=models.SET_NULL, null=True, blank=True,
+                                  help_text="Receiving warehouse for stock lines")
+    status = models.CharField(max_length=12, choices=STATUS, default="draft")
+    net_total = models.DecimalField(max_digits=16, decimal_places=2, default=0)
+    tax_amount = models.DecimalField(max_digits=16, decimal_places=2, default=0)
+    grand_total = models.DecimalField(max_digits=16, decimal_places=2, default=0)
+    paid_amount = models.DecimalField(max_digits=16, decimal_places=2, default=0)
+    remarks = models.TextField(blank=True)
+    created_by = models.ForeignKey(User, on_delete=models.SET_NULL, null=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    submitted_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["company", "name"],
+                condition=~models.Q(name=""),
+                name="uniq_company_purchase_name",
+            )
+        ]
+        ordering = ["-posting_date", "-id"]
+
+    @property
+    def outstanding(self):
+        return self.grand_total - self.paid_amount
+
+    def allocate_name(self):
+        if self.name:
+            return
+        pd = self.posting_date
+        year = pd.year if hasattr(pd, "year") else int(str(pd)[:4]) if pd else __import__("datetime").date.today().year
+        n = Company.objects.select_for_update().get(pk=self.company_id)
+        self.name = f"{n.purchase_prefix}-{year}-{str(n.next_purchase_number).zfill(5)}"
+        n.next_purchase_number += 1
+        n.save(update_fields=["next_purchase_number"])
+
+    def __str__(self):
+        return self.name or f"PI-{self.pk}"
+
+
+class PurchaseInvoiceItem(models.Model):
+    purchase = models.ForeignKey(PurchaseInvoice, on_delete=models.CASCADE, related_name="items")
+    item = models.ForeignKey(Item, on_delete=models.PROTECT)
+    description = models.CharField(max_length=200, blank=True)
+    qty = models.DecimalField(max_digits=14, decimal_places=3, default=1)
+    rate = models.DecimalField(max_digits=14, decimal_places=2, default=0)
+    tax_rate = models.FloatField(default=0.0)
+    net_amount = models.DecimalField(max_digits=16, decimal_places=2, default=0)
+    tax_amount = models.DecimalField(max_digits=16, decimal_places=2, default=0)
+    total_amount = models.DecimalField(max_digits=16, decimal_places=2, default=0)
+
+
+class PurchasePayment(models.Model):
+    MODE = Payment.MODE
+    company = models.ForeignKey(Company, on_delete=models.CASCADE)
+    purchase = models.ForeignKey(PurchaseInvoice, on_delete=models.PROTECT, related_name="payments")
+    posting_date = models.DateField()
+    mode = models.CharField(max_length=10, choices=MODE, default="cash")
+    amount = models.DecimalField(max_digits=16, decimal_places=2)
+    reference = models.CharField(max_length=80, blank=True)
+    created_by = models.ForeignKey(User, on_delete=models.SET_NULL, null=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["-posting_date", "-id"]
+
+
+# ----------------------------------------------------- wave-1 remainder ---
+
+
+class FBRSendLog(models.Model):
+    """Per-attempt FBR submission history (upstream Error Log parity)."""
+    company = models.ForeignKey(Company, on_delete=models.CASCADE)
+    invoice = models.ForeignKey(Invoice, on_delete=models.CASCADE, related_name="fbr_send_logs")
+    at = models.DateTimeField(auto_now_add=True)
+    ok = models.BooleanField(default=False)
+    status_code = models.CharField(max_length=10, blank=True)
+    message = models.TextField(blank=True)
+    payload = models.JSONField(null=True, blank=True)
+    response = models.JSONField(null=True, blank=True)
+
+    class Meta:
+        ordering = ["-at"]
+
+
+class POSSession(models.Model):
+    """POS opening/closing entry — feeds the POS Closing Summary."""
+    STATUS = [("open", "Open"), ("closed", "Closed")]
+    company = models.ForeignKey(Company, on_delete=models.CASCADE, related_name="pos_sessions")
+    user = models.ForeignKey(User, on_delete=models.SET_NULL, null=True)
+    status = models.CharField(max_length=8, choices=STATUS, default="open")
+    opened_at = models.DateTimeField(auto_now_add=True)
+    opening_cash = models.DecimalField(max_digits=14, decimal_places=2, default=0)
+    closed_at = models.DateTimeField(null=True, blank=True)
+    counted_cash = models.DecimalField(max_digits=14, decimal_places=2, null=True, blank=True)
+    closing_note = models.CharField(max_length=200, blank=True)
+
+    class Meta:
+        ordering = ["-opened_at"]
+
+    def __str__(self):
+        return f"POS-{self.pk} ({self.status})"
+
+
+# ---- field extensions added in wave 1 (kept as concrete columns) ----

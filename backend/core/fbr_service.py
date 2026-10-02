@@ -21,6 +21,18 @@ class FBRValidationError(Exception):
     pass
 
 
+def _log(inv, ok, code="", message="", payload=None, response=None):
+    """Write one FBRSendLog row per submission attempt (never raises)."""
+    try:
+        from .models import FBRSendLog
+        FBRSendLog.objects.create(
+            company=inv.company, invoice=inv, ok=ok, status_code=code or "",
+            message=(message or "")[:2000], payload=payload, response=response,
+        )
+    except Exception:
+        pass
+
+
 def _d(d: datetime.date | None) -> str:
     return d.strftime("%Y-%m-%d") if d else timezone.now().strftime("%Y-%m-%d")
 
@@ -34,13 +46,36 @@ def validate_invoice(inv: Invoice) -> list[str]:
     seller = _norm_tax_id(inv.seller_ntn_cnic or inv.company.ntn_cnic)
     if not seller or (len(seller) not in (7, 13)) or not seller.isdigit():
         errors.append("Seller NTN/CNIC must be 7 (NTN) or 13 (CNIC) digits (company setting).")
+    if inv.kind == "return":
+        if not inv.ref_invoice_id:
+            errors.append("Credit Note / Return invoice requires a source invoice "
+                          "(ref_invoice) — FBR needs it as invoiceRefNo.")
+        elif inv.ref_invoice.company_id != inv.company_id:
+            errors.append("Source invoice belongs to another company.")
     if not inv.items.exists():
         errors.append("Invoice has no items.")
+    from .models import TaxProfile
+    profiles = {p.name: p for p in TaxProfile.objects.filter(company=inv.company)}
+    allowed = set()
+    if inv.scenario_id and inv.scenario.sale_types:
+        allowed = {s.strip() for s in inv.scenario.sale_types}
     for row in inv.items.all():
         if not row.hs_code:
             errors.append(f"Row '{row.item.code}' is missing an HS Code.")
         if not row.uom:
             errors.append(f"Row '{row.item.code}' is missing an FBR UoM.")
+        if allowed and row.sale_type and row.sale_type.name.strip() not in allowed:
+            errors.append(
+                f"Row '{row.item.code}': sale type '{row.sale_type.name}' is not valid for scenario "
+                f"{inv.scenario.scenario_id} — allowed: {', '.join(sorted(allowed))}.")
+        prof = profiles.get(row.tax_profile_name or "")
+        if prof:
+            if prof.requires_sro_fields and (not row.sro_schedule_no_id or not row.sro_item_sno_id):
+                errors.append(f"Row '{row.item.code}': profile '{prof.name}' requires SRO Schedule No and SRO Item Serial No.")
+            if prof.requires_retail_price and not row.retail_price:
+                errors.append(f"Row '{row.item.code}': profile '{prof.name}' requires a Retail Price / MRP.")
+            if prof.requires_fixed_notified and not row.retail_price:
+                errors.append(f"Row '{row.item.code}': profile '{prof.name}' requires a Fixed / Notified Value.")
     return errors
 
 
@@ -51,6 +86,14 @@ def build_payload(inv: Invoice, settings) -> dict:
     items = []
     for n, row in enumerate(inv.items.all(), start=1):
         net = float(row.net_amount)
+        # upstream FBR 0102: line-level value (unit MRP/notified price × qty);
+        # explicit sales-value profiles send 0; legacy no-profile rows send unit price.
+        if row.tax_basis in ("retail_price", "fixed_notified"):
+            fnv = float((row.retail_price or 0) * (row.qty or 0))
+        elif row.tax_profile_name:
+            fnv = 0.0
+        else:
+            fnv = float(row.retail_price or row.rate or 0)
         items.append(
             {
                 "hsCode": row.hs_code.code if row.hs_code else "",
@@ -60,21 +103,22 @@ def build_payload(inv: Invoice, settings) -> dict:
                 "quantity": float(row.qty),
                 "totalValues": float(row.gross_amount),
                 "valueSalesExcludingST": net,
-                "fixedNotifiedValueOrRetailPrice": float(row.retail_price or 0),
+                "fixedNotifiedValueOrRetailPrice": fnv,
                 "salesTaxApplicable": float(row.sales_tax),
                 "salesTaxWithheldAtSource": 0.0,
                 "extraTax": float(row.extra_tax),
                 "furtherTax": float(row.further_tax),
                 "sroScheduleNo": row.sro_schedule_no.name if row.sro_schedule_no else "",
-                "fedPayable": 0.0,
+                "fedPayable": float(row.fed or 0),
                 "discount": 0.0,
                 "saleType": row.sale_type.name if row.sale_type else "",
                 "sroItemSerialNo": row.sro_item_sno.name if row.sro_item_sno else "",
                 "invoiceLineNo": n,
             }
         )
+    default_type = "Credit Note" if inv.kind == "return" else "Sale Invoice"
     return {
-        "invoiceType": inv.invoice_type_fbr.name if inv.invoice_type_fbr else "Sale Invoice",
+        "invoiceType": inv.invoice_type_fbr.name if inv.invoice_type_fbr else default_type,
         "invoiceDate": _d(inv.posting_date),
         "sellerNTNCNIC": seller_ntn,
         "sellerBusinessName": settings.seller_business_name or company.business_name or company.name,
@@ -85,14 +129,15 @@ def build_payload(inv: Invoice, settings) -> dict:
         "buyerProvince": (inv.buyer_province.name if inv.buyer_province else "PUNJAB").upper(),
         "buyerAddress": (inv.customer.address if inv.customer and inv.customer.address else "-"),
         "buyerRegistrationType": inv.tax_payer_type.name if inv.tax_payer_type else "Unregistered",
-        "invoiceRefNo": inv.ref_invoice.name if inv.ref_invoice else "",
+        "invoiceRefNo": (inv.ref_invoice.fbr_invoice_number or inv.ref_invoice.name) if inv.ref_invoice else "",
         "scenarioId": inv.scenario.scenario_id if inv.scenario else "SN001",
         "items": items,
     }
 
 
-def send_invoice_to_fbr(inv: Invoice):
-    """Synchronous send. Returns (ok, data_or_error). Idempotent."""
+def send_invoice_to_fbr(inv: Invoice, force_sandbox: bool = False):
+    """Synchronous send. Returns (ok, data_or_error). Idempotent.
+    force_sandbox=True targets the sandbox endpoint/token regardless of integration_type (Sandbox Test send)."""
     if inv.status not in ("submitted", "paid", "partly_paid"):
         raise FBRValidationError("Invoice must be submitted before sending to FBR.")
     if inv.fbr_invoice_number:
@@ -104,14 +149,18 @@ def send_invoice_to_fbr(inv: Invoice):
 
     errors = validate_invoice(inv)
     if errors:
-        raise FBRValidationError(" ".join(errors))
+        msg = " ".join(errors)
+        _log(inv, False, message=f"Validation failed: {msg}")
+        raise FBRValidationError(msg)
 
-    if not settings.active_token:
-        raise FBRValidationError(f"No {settings.integration_type} security token configured in FBR Settings.")
+    token = settings.sandbox_token if force_sandbox else settings.active_token
+    if not token:
+        label = "sandbox" if force_sandbox else settings.integration_type
+        raise FBRValidationError(f"No {label} security token configured in FBR Settings.")
 
     payload = build_payload(inv, settings)
-    url = settings.active_url
-    headers = {"Authorization": f"Bearer {settings.active_token}", "Content-Type": "application/json"}
+    url = settings.sandbox_api_url if force_sandbox else settings.active_url
+    headers = {"Authorization": f"Bearer {token}", "Content-Type": "application/json"}
     try:
         r = requests.post(url, json=payload, headers=headers, timeout=FBR_TIMEOUT)
         body = r.json() if r.headers.get("content-type", "").startswith("application/json") else {"raw": r.text[:2000]}
@@ -120,6 +169,7 @@ def send_invoice_to_fbr(inv: Invoice):
         inv.fbr_status = "error"
         inv.fbr_error = f"Network error reaching FBR gateway: {exc}"
         inv.save(update_fields=["fbr_status", "fbr_error"])
+        _log(inv, False, message=f"Network error: {exc}", payload=payload)
         raise FBRValidationError(f"Could not reach FBR gateway: {exc}") from exc
 
     # PRAL response shape: {invoiceNumber, dated, validationResponse:{statusCode,status,error,invoiceStatuses:[...]}}
@@ -128,6 +178,7 @@ def send_invoice_to_fbr(inv: Invoice):
 
     inv.fbr_response = {"request": payload, "response": body, "httpStatus": r.status_code, "url": url}
     inv.fbr_sent_at = timezone.now()
+    inv.fbr_status_code = str(validation.get("statusCode", "") or "")
     if success:
         inv.fbr_invoice_number = str(body.get("invoiceNumber"))
         inv.fbr_status = validation.get("status", "Valid") or "Valid"
@@ -137,4 +188,7 @@ def send_invoice_to_fbr(inv: Invoice):
         msg = validation.get("error") or body.get("fault", {}).get("message") or f"HTTP {r.status_code}"
         inv.fbr_error = str(msg)[:2000]
     inv.save()
+    _log(inv, success, code=str(validation.get("statusCode", "") or ""),
+         message=(f"Accepted — FBR invoice no {inv.fbr_invoice_number}" if success else inv.fbr_error),
+         payload=payload, response=body)
     return success, body

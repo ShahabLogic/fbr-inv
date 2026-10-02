@@ -1,0 +1,22 @@
+services:
+  backend:
+    build:
+      context: .
+      dockerfile: docker/Dockerfile.backend
+    volumes:
+      - fbrdata:/app/data
+    restart: unless-stopped
+
+  frontend:
+    build:
+      context: .
+      dockerfile: docker/Dockerfile.frontend
+    environment:
+      API_PROXY_TARGET: http://backend:8001
+    ports:
+      - "3000:3000"
+    depends_on: [backend]
+    restart: unless-stopped
+
+volumes:
+  fbrdata:
