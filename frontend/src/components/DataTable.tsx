@@ -8,7 +8,8 @@ async function downloadCsv(path: string) {
   const headers: Record<string, string> = {};
   if (auth.access) headers["Authorization"] = `Bearer ${auth.access}`;
   if (auth.companyId) headers["X-Company-Id"] = auth.companyId;
-  const res = await fetch(`/api${path}`, { headers });
+  const BASE_URL = process.env.NEXT_PUBLIC_API_URL || "";
+  const res = await fetch(`${BASE_URL}/api${path}`, { headers });
   const blob = await res.blob();
   const a = document.createElement("a");
   a.href = URL.createObjectURL(blob);

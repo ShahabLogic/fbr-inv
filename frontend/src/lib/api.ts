@@ -34,7 +34,8 @@ async function raw(method: string, path: string, body?: any, extra?: Record<stri
   if (auth.access) headers["Authorization"] = `Bearer ${auth.access}`;
   if (auth.companyId) headers["X-Company-Id"] = auth.companyId;
   if (typeof window !== "undefined") headers["X-Frontend-Origin"] = window.location.origin;
-  const res = await fetch(`/api${path}`, {
+  const BASE_URL = process.env.NEXT_PUBLIC_API_URL || "";
+  const res = await fetch(`${BASE_URL}/api${path}`, {
     method,
     headers,
     body: body !== undefined ? JSON.stringify(body) : undefined,

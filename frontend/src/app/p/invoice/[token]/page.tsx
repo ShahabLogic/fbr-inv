@@ -19,7 +19,8 @@ export default function PublicInvoicePage({ params }: { params: Promise<{ token:
   const [err, setErr] = useState(false);
 
   useEffect(() => {
-    fetch(`/api/public/invoice/${encodeURIComponent(token)}/`)
+    const BASE_URL = process.env.NEXT_PUBLIC_API_URL || "";
+    fetch(`${BASE_URL}/api/public/invoice/${encodeURIComponent(token)}/`)
       .then((r) => { if (!r.ok) throw new Error(); return r.json(); })
       .then(setData)
       .catch(() => setErr(true));
