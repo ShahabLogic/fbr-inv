@@ -1,0 +1,238 @@
+"use client";
+import { use, useEffect, useState } from "react";
+import { useRouter } from "next/navigation";
+import { ArrowLeft, Ban, CheckCircle2, Copy, CreditCard, FileText, Printer, QrCode, RefreshCw, Send, Trash2 } from "lucide-react";
+import { api, fmt } from "@/lib/api";
+import { useApp } from "@/components/AppContext";
+import { Badge, Banner, Btn, Card, Field, Input, Modal, Select, Spinner } from "@/components/ui";
+import { statusColor, STATUS_LABEL, type Invoice } from "@/lib/types";
+
+export default function InvoiceDetailPage({ params }: { params: Promise<{ id: string }> }) {
+  const { id } = use(params);
+  const { company, toast } = useApp();
+  const router = useRouter();
+  const [inv, setInv] = useState<Invoice | null>(null);
+  const [qr, setQr] = useState<any>(null);
+  const [qrOpen, setQrOpen] = useState(false);
+  const [payOpen, setPayOpen] = useState(false);
+  const [pay, setPay] = useState({ date: new Date().toISOString().slice(0, 10), mode: "cash", amount: "" });
+  const [respOpen, setRespOpen] = useState(false);
+  const [busy, setBusy] = useState("");
+  const [fallback, setFallback] = useState(false);
+
+  const load = async () => {
+    const [i, q] = await Promise.all([api.get(`/invoices/${id}/`), api.get(`/invoices/${id}/qr/`).catch(() => null)]);
+    setInv(i); setQr(q);
+  };
+  useEffect(() => { if (company) load().catch((e) => toast(e.message, "err")); }, [company, id]);
+
+  const act = async (key: string, fn: () => Promise<any>, okMsg: string) => {
+    setBusy(key);
+    try { await fn(); toast(okMsg); await load(); }
+    catch (e: any) { toast(e.message, "err"); }
+    setBusy("");
+  };
+
+  const sendFbr = () => act("fbr", async () => {
+    const r = await api.post(`/invoices/${id}/send_to_fbr/`);
+    if (r.ok) { toast(`FBR accepted — Invoice # ${r.fbr?.invoiceNumber || ""}`); }
+  }, "FBR pipeline executed");
+
+  const makePayment = () => act("pay", async () => {
+    await api.post("/payments/", { invoice: inv!.id, posting_date: pay.date, mode: pay.mode, amount: pay.amount });
+    setPayOpen(false);
+  }, "Payment recorded & ledger posted");
+
+  const copy = (t: string) => { navigator.clipboard?.writeText(t); toast("Copied to clipboard"); };
+
+  if (!inv) return <Spinner label="Loading invoice…" />;
+  const canFbr = inv.status === "submitted" || inv.status === "paid";
+  const outstanding = Number(inv.outstanding);
+
+  return (
+    <div className="space-y-5 max-w-6xl">
+      {/* actions bar */}
+      <div className="flex items-center gap-2 flex-wrap no-print">
+        <Btn variant="ghost" size="sm" onClick={() => router.push("/invoices")}><ArrowLeft size={16} /> Invoices</Btn>
+        <div className="ml-auto flex gap-2 flex-wrap">
+          {inv.status === "draft" ? <Btn onClick={() => act("submit", () => api.post(`/invoices/${id}/submit/`), "Invoice submitted")} loading={busy === "submit"}><CheckCircle2 size={15} /> Submit</Btn> : null}
+          {inv.status === "draft" ? <Btn variant="danger" onClick={async () => {
+            if (!confirm("Delete this draft invoice?")) return;
+            try { await api.del(`/invoices/${id}/`); toast("Draft deleted"); router.push("/invoices"); }
+            catch (e: any) { toast(e.message, "err"); }
+          }}><Trash2 size={15} /> Delete Draft</Btn> : null}
+          {canFbr ? <Btn variant="outline" onClick={sendFbr} loading={busy === "fbr"} disabled={!!inv.fbr_invoice_number} title={inv.fbr_invoice_number ? "Already sent" : "POST to gw.fbr.gov.pk"}><Send size={15} /> {inv.fbr_invoice_number ? "Sent to FBR" : "Send to FBR"}</Btn> : null}
+          {outstanding > 0 && inv.status !== "draft" && inv.status !== "cancelled" ? <Btn variant="ok" onClick={() => { setPay({ ...pay, amount: String(inv.outstanding) }); setPayOpen(true); }}><CreditCard size={15} /> Record Payment</Btn> : null}
+          <Btn variant="outline" onClick={() => setQrOpen(true)}><QrCode size={15} /> QR / Public Link</Btn>
+          <Btn variant="outline" onClick={() => window.print()}><Printer size={15} /> Print</Btn>
+          {(inv.status === "submitted") ? <Btn variant="danger" onClick={() => act("cancel", () => api.post(`/invoices/${id}/cancel/`), "Invoice cancelled & ledger reversed")} loading={busy === "cancel"}><Ban size={15} /> Cancel</Btn> : null}
+        </div>
+      </div>
+
+      {inv.fbr_error ? (
+        <Banner kind="danger" >
+          <div className="flex items-center justify-between gap-3 flex-wrap">
+            <span><b>FBR Error:</b> {inv.fbr_error.slice(0, 220)}</span>
+            <div className="flex gap-2">
+              {inv.fbr_response ? <Btn size="sm" variant="danger" onClick={() => setRespOpen(true)}>View request/response</Btn> : null}
+              <Btn size="sm" variant="outline" onClick={sendFbr} loading={busy === "fbr"}><RefreshCw size={13} /> Retry</Btn>
+            </div>
+          </div>
+        </Banner>
+      ) : inv.fbr_invoice_number ? (
+        <Banner kind="ok">✅ FBR Digital Invoice Number: <b>{inv.fbr_invoice_number}</b> — sent {fmt.date(inv.fbr_sent_at?.slice(0, 10))}</Banner>
+      ) : null}
+
+      {/* printable invoice */}
+      <Card className="print-area">
+        <div className="flex items-start justify-between flex-wrap gap-4">
+          <div className="flex items-center gap-3">
+            <div className="w-12 h-12 rounded-xl grad-primary grid place-items-center text-white font-extrabold text-lg print:!bg-none print:!text-black print:border print:border-black">{company?.logo_text || company?.abbr?.slice(0, 2)}</div>
+            <div>
+              <div className="font-extrabold text-[19px] tracking-tight print:text-black">{company?.name}</div>
+              <div className="text-[12px] text-[var(--muted)] print:text-gray-600">{inv.seller_ntn_cnic ? `NTN/CNIC: ${inv.seller_ntn_cnic}` : ""}</div>
+            </div>
+          </div>
+          <div className="text-right">
+            <div className="text-[24px] font-extrabold tracking-tight print:text-black">{inv.kind === "return" ? "CREDIT NOTE" : "SALES INVOICE"}</div>
+            <div className="font-bold text-[15px] mt-0.5 print:text-black">{inv.name || `Draft #${inv.id}`}</div>
+            <Badge color={statusColor[inv.status]}>{STATUS_LABEL[inv.status]}</Badge>
+            {inv.fbr_invoice_number ? <div className="text-[12px] mt-1 font-bold text-[var(--ok)] print:text-black">FBR DI# {inv.fbr_invoice_number}</div> : null}
+          </div>
+        </div>
+
+        <div className="grid sm:grid-cols-3 gap-4 mt-6 text-sm">
+          <div>
+            <div className="text-[11px] uppercase tracking-wider font-bold text-[var(--muted)] mb-1">Bill To</div>
+            <div className="font-bold print:text-black">{inv.customer_name}</div>
+            <div className="text-[var(--muted)] print:text-gray-600">{inv.buyer_ntn_cnic ? `NTN/CNIC: ${inv.buyer_ntn_cnic}` : "—"}</div>
+          </div>
+          <div>
+            <div className="text-[11px] uppercase tracking-wider font-bold text-[var(--muted)] mb-1">Dates</div>
+            <div className="print:text-black">Posting: <b>{fmt.date(inv.posting_date)}</b></div>
+            <div className="text-[var(--muted)] print:text-gray-600">Due: {fmt.date(inv.due_date)}</div>
+          </div>
+          <div className="sm:text-right">
+            {qr ? <img src={qr.qr_data_uri} alt="Invoice QR" className="w-[92px] h-[92px] sm:ml-auto rounded-lg border border-[var(--border)]" /> : null}
+            <div className="text-[10px] text-[var(--muted)] mt-1">Scan to verify online</div>
+          </div>
+        </div>
+
+        <table className="w-full tbl text-[13px] mt-6 print:text-black">
+          <thead>
+            <tr><th>Item</th><th>HS</th><th className="!text-right">Qty</th><th className="!text-right">Rate</th><th className="!text-right">Net</th><th className="!text-right">ST</th><th className="!text-right">Other Tax</th><th className="!text-right">Gross</th></tr>
+          </thead>
+          <tbody>
+            {inv.items.map((l) => (
+              <tr key={l.id}>
+                <td><div className="font-semibold">{l.item_name}</div><div className="text-[10px] text-[var(--muted)]">{l.item_code}{l.description ? ` · ${l.description}` : ""}</div></td>
+                <td className="text-[12px]">{l.hs_code ? "" : ""/* name via backend */}{(l as any).hs_code ? `#${l.hs_code}` : "-"}</td>
+                <td className="!text-right">{fmt.num(l.qty)}</td>
+                <td className="!text-right">{fmt.num(l.rate)}</td>
+                <td className="!text-right">{fmt.num(l.net_amount)}</td>
+                <td className="!text-right">{fmt.num(l.sales_tax)}</td>
+                <td className="!text-right">{fmt.num(Number(l.further_tax) + Number(l.extra_tax))}</td>
+                <td className="!text-right font-bold">{fmt.num(l.gross_amount)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+
+        <div className="grid sm:grid-cols-2 gap-6 mt-6">
+          <div className="text-[12px]">
+            <div className="text-[11px] uppercase tracking-wider font-bold text-[var(--muted)] mb-2">Tax Breakdown</div>
+            {(inv.tax_breakdown || []).filter((b) => b.amount).map((b) => (
+              <div key={b.label} className="flex justify-between py-1 border-b border-[var(--border)] print:text-black">
+                <span>{b.label}</span><span className="font-semibold">{fmt.money(b.amount)}</span>
+              </div>
+            ))}
+            {inv.remarks ? <p className="mt-3 text-[var(--muted)] print:text-gray-600">{inv.remarks}</p> : null}
+          </div>
+          <div className="text-sm space-y-1.5 print:text-black">
+            <Row label="Net Total" value={fmt.money(inv.net_total)} />
+            {Number(inv.discount_amount) ? <Row label="Discount" value={`- ${fmt.money(inv.discount_amount)}`} /> : null}
+            <Row label="Total Tax" value={fmt.money(inv.total_tax)} />
+            <div className="flex justify-between text-[17px] font-extrabold pt-2 border-t border-[var(--border)]"><span>Grand Total</span><span>{fmt.money(inv.grand_total)}</span></div>
+            <Row label="Paid" value={fmt.money(inv.paid_amount)} />
+            <div className={`flex justify-between font-bold ${outstanding > 0 ? "text-[var(--warn)]" : "text-[var(--ok)]"} print:!text-black`}><span>Balance Due</span><span>{fmt.money(inv.outstanding)}</span></div>
+          </div>
+        </div>
+        <div className="text-[10px] text-[var(--muted)] mt-6 pt-3 border-t border-[var(--border)] print:text-gray-500">
+          This is a digitally generated invoice. Verify authenticity by scanning the QR code — no login required.
+        </div>
+      </Card>
+
+      {/* payments */}
+      <Card className="no-print">
+        <h3 className="font-bold mb-3">Payments</h3>
+        <PaymentsList invoiceId={inv.id} refresh={inv.paid_amount + inv.status} />
+      </Card>
+
+      {/* QR modal */}
+      <Modal open={qrOpen} onClose={() => setQrOpen(false)} title="Public QR Code & Verification Link">
+        <div className="flex flex-col items-center gap-4 py-2">
+          {qr ? <img src={qr.qr_data_uri} className="w-56 h-56 rounded-xl border border-[var(--border)] p-3 bg-white" /> : <Spinner />}
+          <p className="text-sm text-[var(--muted)] text-center">Anyone can scan this code to verify the invoice online — <b>no login required</b>. Perfect for printing on receipts.</p>
+          {qr ? (
+            <div className="flex items-center gap-2 w-full">
+              <Input readOnly value={qr.public_url} className="!text-[12px]" />
+              <Btn variant="outline" size="sm" onClick={() => copy(qr.public_url)}><Copy size={14} /></Btn>
+            </div>
+          ) : null}
+        </div>
+      </Modal>
+
+      {/* payment modal */}
+      <Modal open={payOpen} onClose={() => setPayOpen(false)} title="Record Payment">
+        <div className="space-y-4">
+          <Field label="Posting date"><Input type="date" value={pay.date} onChange={(e) => setPay({ ...pay, date: e.target.value })} /></Field>
+          <Field label="Mode">
+            <Select value={pay.mode} onChange={(e) => setPay({ ...pay, mode: e.target.value })}>
+              <option value="cash">Cash</option><option value="card">Card</option>
+              <option value="bank">Bank Transfer</option><option value="wallet">Mobile Wallet</option>
+              <option value="online">Online</option><option value="cheque">Cheque</option>
+            </Select>
+          </Field>
+          <Field label="Amount" hint={`Outstanding: ${fmt.money(inv.outstanding)}`}>
+            <Input type="number" step="any" value={pay.amount} onChange={(e) => setPay({ ...pay, amount: e.target.value })} />
+          </Field>
+          <div className="flex justify-end gap-2">
+            <Btn variant="ghost" onClick={() => setPayOpen(false)}>Cancel</Btn>
+            <Btn onClick={makePayment} loading={busy === "pay"} disabled={!Number(pay.amount) || Number(pay.amount) > outstanding + 0.01}>Post payment</Btn>
+          </div>
+        </div>
+      </Modal>
+
+      {/* FBR response viewer */}
+      <Modal open={respOpen} onClose={() => setRespOpen(false)} title="FBR request/response (debug)" wide>
+        <pre className="text-[11.5px] bg-[var(--bg-soft)] border border-[var(--border)] rounded-[10px] p-3 overflow-auto max-h-[50vh]">{JSON.stringify(inv.fbr_response, null, 2)}</pre>
+      </Modal>
+    </div>
+  );
+}
+
+function Row({ label, value }: { label: string; value: React.ReactNode }) {
+  return <div className="flex justify-between"><span className="text-[var(--muted)] print:text-gray-600">{label}</span><span className="font-semibold">{value}</span></div>;
+}
+
+function PaymentsList({ invoiceId, refresh }: { invoiceId: number; refresh: string }) {
+  const [rows, setRows] = useState<any[]>([]);
+  const load = () => api.get(`/payments/`).then((all) => setRows(all.filter((p: any) => p.invoice === invoiceId)));
+  useEffect(() => { load().catch(() => {}); }, [refresh]);
+  if (rows.length === 0) return <p className="text-sm text-[var(--muted)]">No payments recorded yet.</p>;
+  return (
+    <table className="w-full tbl text-sm">
+      <thead><tr><th>Date</th><th>Mode</th><th>Reference</th><th className="!text-right">Amount</th></tr></thead>
+      <tbody>
+        {rows.map((p) => (
+          <tr key={p.id}>
+            <td>{fmt.date(p.posting_date)}</td>
+            <td><Badge>{p.mode_display}</Badge></td>
+            <td className="text-[var(--muted)]">{p.reference || "-"}</td>
+            <td className="!text-right font-bold">{fmt.money(p.amount)}</td>
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  );
+}
