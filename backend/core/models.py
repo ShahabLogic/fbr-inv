@@ -64,7 +64,7 @@ class TenantUser(models.Model):
 
 
 class HSCode(models.Model):
-    code = models.CharField(max_length=255, unique=True)
+    code = models.CharField(unique=True)
     detail = models.TextField(blank=True)
 
     class Meta:
