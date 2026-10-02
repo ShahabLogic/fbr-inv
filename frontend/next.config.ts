@@ -1,6 +1,6 @@
 import type { NextConfig } from "next";
 
-const API_TARGET = process.env.API_PROXY_TARGET || "http://127.0.0.1:8001";
+const API_TARGET = process.env.API_PROXY_TARGET || "https://fbr-inv.vercel.app";
 
 const nextConfig: NextConfig = {
   typescript: { ignoreBuildErrors: true },

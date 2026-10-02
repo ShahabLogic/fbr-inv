@@ -88,4 +88,4 @@ SIMPLE_JWT = {
 }
 
 # Frontend origin used in QR/public links. Overridable per request (_meta.origin).
-PUBLIC_BASE_URL = "http://localhost:3000"
+PUBLIC_BASE_URL = os.environ.get("PUBLIC_BASE_URL", "https://fbr-inv-qtgz.vercel.app")
