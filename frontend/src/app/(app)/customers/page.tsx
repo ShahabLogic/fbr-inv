@@ -1,11 +1,12 @@
 "use client";
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { BookOpen, Plus } from "lucide-react";
 import { api, fmt } from "@/lib/api";
 import { useApp } from "@/components/AppContext";
 import { Btn, Field, Input, Modal, Select, Spinner, Switch } from "@/components/ui";
 import { DataTable } from "@/components/DataTable";
+import { Filters, FilterState, emptyFilters, applyActiveFilter } from "@/components/Filters";
 import type { Customer, FBRMasters } from "@/lib/types";
 
 export default function CustomersPage() {
@@ -16,6 +17,7 @@ export default function CustomersPage() {
   const [editing, setEditing] = useState<Customer | null>(null);
   const [form, setForm] = useState<any>({});
   const [busy, setBusy] = useState(false);
+  const [filters, setFilters] = useState<FilterState>({ ...emptyFilters });
 
   const load = async () => {
     const [c, m] = await Promise.all([api.get("/customers/"), api.get("/fbr/masters/?limit=100")]);
@@ -23,6 +25,14 @@ export default function CustomersPage() {
   };
   useEffect(() => { if (company) { setRows(null); load().catch(() => setRows([])); } }, [company]);
   useEffect(() => { const h = () => load().catch(() => {}); window.addEventListener("company-changed", h); return () => window.removeEventListener("company-changed", h); }, [company]);
+
+  const filtered = useMemo(() => {
+    if (!rows) return [];
+    let r: any[] = [...rows];
+    if (filters.search) { const q = filters.search.toLowerCase(); r = r.filter((x) => [x.name, x.tax_id, x.phone, x.email].some((v) => v?.toLowerCase().includes(q))); }
+    r = applyActiveFilter(r, filters.isActive);
+    return r;
+  }, [rows, filters]);
 
   const blank = { name: "", tax_id: "", tax_payer_type: "", buyer_province: "", address: "", phone: "", email: "", opening_balance: "0", is_active: true };
   const startNew = () => { setEditing(null); setForm(blank); setOpen(true); };
@@ -50,9 +60,11 @@ export default function CustomersPage() {
   return (
     <div className="space-y-5">
       <div className="flex items-center justify-between">
-        <p className="text-sm text-[var(--muted)]">{rows.length} customers · NTN/CNIC auto-copied to invoices for FBR</p>
+        <p className="text-sm text-[var(--muted)]">{filtered.length} of {rows.length} customers · NTN/CNIC auto-copied to invoices for FBR</p>
         <Btn onClick={startNew}><Plus size={16} /> New Customer</Btn>
       </div>
+
+      <Filters value={filters} onChange={setFilters} showSearch showActive showStatus={false} />
 
       <DataTable cols={[
         { key: "name", label: "Customer", render: (r) => <div><div className="font-bold">{r.name}</div><div className="text-[11px] text-[var(--muted)]">{r.phone || r.email || "—"}</div></div> },
@@ -65,7 +77,7 @@ export default function CustomersPage() {
             <Link href={`/ledger?party=customer:${r.id}`}><Btn variant="ghost" size="sm" title="Party ledger"><BookOpen size={14} /></Btn></Link>
           </div>
         ) },
-      ]} rows={rows} onRow={startEdit} searchKeys={["name", "tax_id", "phone"]} exportUrl="/export/customers/" />
+      ]} rows={filtered} onRow={startEdit} searchKeys={[]} exportUrl="/export/customers/" />
 
       <Modal open={open} onClose={() => setOpen(false)} title={editing ? "Edit Customer" : "New Customer"} wide>
         <div className="grid md:grid-cols-2 gap-4">

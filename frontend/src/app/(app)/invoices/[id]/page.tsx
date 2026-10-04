@@ -1,7 +1,7 @@
 "use client";
 import { use, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
-import { ArrowLeft, Ban, CheckCircle2, Copy, CreditCard, FileText, Printer, QrCode, RefreshCw, Send, Trash2 } from "lucide-react";
+import { ArrowLeft, Ban, CheckCircle2, Copy, CreditCard, FileText, Pencil, Printer, QrCode, RefreshCw, Send, Trash2 } from "lucide-react";
 import { api, fmt } from "@/lib/api";
 import { useApp } from "@/components/AppContext";
 import { Badge, Banner, Btn, Card, Field, Input, Modal, Select, Spinner } from "@/components/ui";
@@ -66,6 +66,7 @@ export default function InvoiceDetailPage({ params }: { params: Promise<{ id: st
         <Btn variant="ghost" size="sm" onClick={() => router.push("/invoices")}><ArrowLeft size={16} /> Invoices</Btn>
         <div className="ml-auto flex gap-2 flex-wrap">
           {inv.status === "draft" ? <Btn onClick={() => act("submit", () => api.post(`/invoices/${id}/submit/`), "Invoice submitted")} loading={busy === "submit"}><CheckCircle2 size={15} /> Submit</Btn> : null}
+          {inv.status === "draft" ? <Btn variant="outline" onClick={() => router.push(`/invoices/new?edit=${id}`)}><Pencil size={15} /> Edit</Btn> : null}
           {inv.status === "draft" ? <Btn variant="danger" onClick={async () => {
             if (!confirm("Delete this draft invoice?")) return;
             try { await api.del(`/invoices/${id}/`); toast("Draft deleted"); router.push("/invoices"); }

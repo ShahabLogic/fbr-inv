@@ -1,10 +1,12 @@
 "use client";
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Barcode, Plus } from "lucide-react";
 import { api, fmt } from "@/lib/api";
 import { useApp } from "@/components/AppContext";
 import { Badge, Btn, Card, Field, Input, Modal, Select, Spinner, Switch } from "@/components/ui";
 import { DataTable } from "@/components/DataTable";
+import { Filters, FilterState, emptyFilters, applyStockAlert, applyActiveFilter } from "@/components/Filters";
+import { Combobox } from "@/components/Combobox";
 import type { FBRMasters, Item, TaxProfile } from "@/lib/types";
 
 const EMOJIS = ["📦", "🧵", "🧼", "🥛", "🌾", "🛢️", "🍵", "🧥", "👟", "📱", "🍫", "☕", "🧃", "🍞", "🧀", "🪥", "💊", "📖", "🎧", "🔧"];
@@ -23,6 +25,7 @@ export default function ItemsPage() {
   const [form, setForm] = useState<any>(null);
   const [hsQ, setHsQ] = useState("");
   const [busy, setBusy] = useState(false);
+  const [filters, setFilters] = useState<FilterState>({ ...emptyFilters });
 
   const load = async () => {
     const [i, m, p, g] = await Promise.all([api.get("/items/"), api.get("/fbr/masters/?limit=200"), api.get("/tax-profiles/"), api.get("/item-groups/")]);
@@ -30,6 +33,16 @@ export default function ItemsPage() {
   };
   useEffect(() => { if (company) { setRows(null); load().catch(() => setRows([])); } }, [company]);
   useEffect(() => { const h = () => load().catch(() => {}); window.addEventListener("company-changed", h); return () => window.removeEventListener("company-changed", h); }, [company]);
+
+  const filtered = useMemo(() => {
+    if (!rows) return [];
+    let r: any[] = [...rows];
+    if (filters.search) { const q = filters.search.toLowerCase(); r = r.filter((x) => [x.name, x.code, x.hs_code_name].some((v) => v?.toLowerCase().includes(q))); }
+    if (filters.group) r = r.filter((x) => String(x.group) === filters.group);
+    r = applyStockAlert(r, filters.stockAlert, "stock_qty");
+    r = applyActiveFilter(r, filters.isActive);
+    return r;
+  }, [rows, filters]);
 
   const blank = { code: "", name: "", group: "", uom: "", hs_code: "", sale_price: "", cost_price: "", retail_price: "", tax_profile: "", is_stock: true, image_emoji: "📦", is_active: true };
 
@@ -63,12 +76,17 @@ export default function ItemsPage() {
   const f = (list: { id: number; name?: string }[]) => list.map((x: any) => <option key={x.id} value={x.id}>{x.name || x.code}</option>);
   const profile = profiles.find((p) => String(p.id) === String(form?.tax_profile));
 
+  const groupOpts = groups.map((g) => ({ id: g.id, label: g.name }));
+
   return (
     <div className="space-y-5">
       <div className="flex items-center justify-between flex-wrap gap-3">
-        <p className="text-sm text-[var(--muted)]">{rows.length} items · barcodes auto-generated (CODE-128) · tax profiles drive invoice math</p>
+        <p className="text-sm text-[var(--muted)]">{filtered.length} of {rows.length} items · barcodes auto-generated (CODE-128) · tax profiles drive invoice math</p>
         <Btn onClick={startNew}><Plus size={16} /> New Item</Btn>
       </div>
+
+      <Filters value={filters} onChange={setFilters} showSearch showStock showActive showStatus={false}
+        showGroup groupOptions={groupOpts} />
 
       <DataTable cols={[
         { key: "code", label: "Item", render: (r: Item) => <div className="flex items-center gap-2.5"><span className="text-xl">{r.image_emoji || "📦"}</span><div><div className="font-bold">{r.name}</div><div className="text-[11px] text-[var(--muted)]">{r.code} · {r.group_name || "General"}</div></div></div> },
@@ -79,7 +97,7 @@ export default function ItemsPage() {
         { key: "stock_qty", label: <div className="text-right">Stock</div>, render: (r) => <div className={`text-right font-bold ${r.stock_qty <= 0 && r.is_stock ? "text-[var(--danger)]" : ""}`}>{r.is_stock ? fmt.num(r.stock_qty) : "—"}</div> },
         { key: "barcode", label: "Barcode", render: (r) => <button className="text-[var(--accent)] hover:scale-110 transition" title={`${r.barcode}`} onClick={(e) => { e.stopPropagation(); showBarcode(r); }}><Barcode size={18} /></button> },
         { key: "is_active", label: "Status", render: (r) => <Badge color={r.is_active ? "text-[var(--ok)]" : "text-[var(--muted)]"}>{r.is_active ? "Active" : "Inactive"}</Badge> },
-      ]} rows={rows} onRow={startEdit} searchKeys={["name", "code", "barcode", "hs_code_name"]} exportUrl="/export/items/" />
+      ]} rows={filtered} onRow={startEdit} searchKeys={[]} exportUrl="/export/items/" />
 
       {/* editor modal */}
       <Modal open={open} onClose={() => setOpen(false)} title={editing ? `Edit ${editing.code}` : "New Item"} wide>

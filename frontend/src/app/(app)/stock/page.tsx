@@ -5,7 +5,7 @@ import { api, fmt } from "@/lib/api";
 import { useApp } from "@/components/AppContext";
 import { Badge, Banner, Btn, Card, Field, Input, Modal, Select, Spinner, Tabs } from "@/components/ui";
 import { DataTable } from "@/components/DataTable";
-import { Filters, FilterState, emptyFilters, filtersToParams } from "@/components/Filters";
+import { Filters, FilterState, emptyFilters, filtersToParams, applyStockAlert } from "@/components/Filters";
 import { Combobox } from "@/components/Combobox";
 import type { Item, Warehouse } from "@/lib/types";
 
@@ -34,6 +34,8 @@ export default function StockPage() {
   const [whFilter, setWhFilter] = useState("");
   const [entryTypeFilter, setEntryTypeFilter] = useState("");
   const [filters, setFilters] = useState<FilterState>({ ...emptyFilters });
+  const [levelFilters, setLevelFilters] = useState<FilterState>({ ...emptyFilters });
+  const [levelSearch, setLevelSearch] = useState("");
 
   const load = async () => {
     const w = await api.get("/warehouses/");
@@ -93,12 +95,14 @@ export default function StockPage() {
               <Btn onClick={() => { setEntry({ entry_type: "receive", posting_date: new Date().toISOString().slice(0, 10), remarks: "", rows: [] }); addRow(); setOpen(true); }}><PackagePlus size={16} /> New Stock Entry</Btn>
             </div>
           </div>
+          {/* Stock-level filters */}
+          <Filters value={levelFilters} onChange={setLevelFilters} showSearch showStock showStatus={false} />
           <DataTable cols={[
             { key: "item__name", label: "Item", render: (r) => <div><div className="font-bold">{r.item__name}</div><div className="text-[11px] text-[var(--muted)]">{r.item__code} · {r.warehouse__name}</div></div> },
-            { key: "qty", label: <div className="text-right">On Hand</div>, render: (r) => <div className={`text-right font-extrabold text-[15px] ${r.qty <= 0 ? "text-[var(--danger)]" : r.qty <= 10 ? "text-[var(--warn)]" : "text-[var(--ok)]"}`}>{fmt.num(r.qty)}</div> },
+            { key: "qty", label: <div className="text-right">On Hand</div>, render: (r) => <div className={`text-right font-extrabold text-[15px] ${r.qty <= 0 ? "text-[var(--danger)]" : r.qty <= 5 ? "text-rose-400" : r.qty <= 10 ? "text-[var(--warn)]" : "text-[var(--ok)]"}`}>{fmt.num(r.qty)}</div> },
             { key: "value", label: <div className="text-right">Stock Value</div>, render: (r) => <div className="text-right font-semibold">{fmt.money(r.value)}</div> },
-            { key: "status", label: "Status", render: (r) => r.qty <= 0 ? <Badge color="text-[var(--danger)]">Out of stock</Badge> : r.qty <= 10 ? <Badge color="text-[var(--warn)]">Low</Badge> : <Badge color="text-[var(--ok)]">OK</Badge> },
-          ]} rows={levels.map((l: any, i: number) => ({ ...l, id: i }))} searchKeys={["item__name", "item__code"]} />
+            { key: "status", label: "Status", render: (r) => r.qty <= 0 ? <Badge color="text-[var(--danger)]">Out of stock</Badge> : r.qty <= 5 ? <Badge color="text-rose-400">Critical</Badge> : r.qty <= 10 ? <Badge color="text-[var(--warn)]">Low</Badge> : <Badge color="text-[var(--ok)]">OK</Badge> },
+          ]} rows={applyStockAlert(levels.filter((l: any) => !levelFilters.search || l.item__name?.toLowerCase().includes(levelFilters.search.toLowerCase()) || l.item__code?.toLowerCase().includes(levelFilters.search.toLowerCase())).map((l: any, i: number) => ({ ...l, id: i })), levelFilters.stockAlert)} searchKeys={[]} />
         </>
       ) : null}
 

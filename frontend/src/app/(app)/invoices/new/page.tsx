@@ -1,6 +1,6 @@
 "use client";
 import { useEffect, useMemo, useState } from "react";
-import { useRouter } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import { ArrowLeft, BookOpen, PackagePlus, Plus, Save, Send, Trash2, UserPlus } from "lucide-react";
 import { api, fmt } from "@/lib/api";
 import { useApp } from "@/components/AppContext";
@@ -40,6 +40,8 @@ function lineCalc(l: Line, plain: boolean) {
 export default function NewInvoicePage() {
   const { company, toast } = useApp();
   const router = useRouter();
+  const searchParams = useSearchParams();
+  const editId = searchParams.get("edit");   // pre-load draft when ?edit=<id>
   const [customers, setCustomers] = useState<Customer[]>([]);
   const [items, setItems] = useState<Item[]>([]);
   const [masters, setMasters] = useState<FBRMasters | null>(null);
@@ -80,8 +82,28 @@ export default function NewInvoicePage() {
   const load = async () => {
     const [c, i, m] = await Promise.all([api.get("/customers/"), api.get("/items/?active=true"), api.get("/fbr/masters/?limit=200")]);
     setCustomers(c); setItems(i); setMasters(m);
-    const reg = (c || []).find((x: Customer) => x.tax_payer_type_name?.includes("Registered"));
-    if (reg) setForm((f) => ({ ...f, customer: String(reg.id) }));
+    if (editId) {
+      // pre-populate from existing draft
+      const inv = await api.get(`/invoices/${editId}/`);
+      setForm({ customer: String(inv.customer), posting_date: inv.posting_date, due_date: inv.due_date || "", kind: inv.kind, discount: Number(inv.discount_amount || 0), remarks: inv.remarks || "" });
+      setPlain(inv.tax_mode === "plain");
+      if (inv.scenario) setScenario(String(inv.scenario));
+      if (inv.invoice_type_fbr) setInvType(String(inv.invoice_type_fbr));
+      setLines(inv.items.map((l: any, idx: number) => ({
+        key: idx + 1, item: l.item, description: l.description || "", qty: Number(l.qty), rate: Number(l.rate),
+        uom: l.uom ?? null, uom_name: l.uom_name || "", hs_code: l.hs_code ?? null, hs_code_name: l.hs_code_name || "",
+        sale_type: l.sale_type ?? null, sale_type_name: l.sale_type_name || "",
+        sro_schedule_no: l.sro_schedule_no ?? null, sro_item_sno: l.sro_item_sno ?? null,
+        tax_basis: l.tax_basis || "", tax_profile_name: l.tax_profile_name || "",
+        retail_price: Number(l.retail_price || 0),
+        st: l.sales_tax_rate || 0, ft: l.further_tax_rate || 0, et: l.extra_tax_rate || 0, fed: l.fed_rate || 0,
+        customLabel: l.custom_tax_label || "", customRate: String(l.custom_tax_rate || ""),
+        batch: l.batch || "", mfg_date: l.mfg_date || "", exp_date: l.exp_date || "",
+      })));
+    } else {
+      const reg = (c || []).find((x: Customer) => x.tax_payer_type_name?.includes("Registered"));
+      if (reg) setForm((f) => ({ ...f, customer: String(reg.id) }));
+    }
   };
   useEffect(() => { if (company) { load().catch((e) => toast(e.message, "err")); setPlain(!!(company as any).plain_invoice_default); } }, [company]);
 
@@ -133,9 +155,9 @@ export default function NewInvoicePage() {
           sales_tax_rate: l.st, further_tax_rate: l.ft, extra_tax_rate: l.et, fed_rate: l.fed,
         })),
       };
-      const inv = await api.post("/invoices/", body);
+      const inv = editId ? await api.patch(`/invoices/${editId}/`, body) : await api.post("/invoices/", body);
       if (mode === "submit") await api.post(`/invoices/${inv.id}/submit/`);
-      toast(mode === "submit" ? "Invoice submitted & ledger posted" : "Draft saved");
+      toast(mode === "submit" ? "Invoice submitted & ledger posted" : editId ? "Draft updated" : "Draft saved");
       router.push(`/invoices/${inv.id}`);
     } catch (e: any) { toast(e.message, "err"); }
     setBusy(false);
@@ -148,7 +170,7 @@ export default function NewInvoicePage() {
     <div className="space-y-5 max-w-7xl">
       <div className="flex items-center gap-3 flex-wrap">
         <Btn variant="ghost" size="sm" onClick={() => router.back()}><ArrowLeft size={16} /> Back</Btn>
-        <h2 className="text-[20px] font-extrabold tracking-tight">New Invoice</h2>
+        <h2 className="text-[20px] font-extrabold tracking-tight">{editId ? `Edit Draft #${editId}` : "New Invoice"}</h2>
         <Badge>{plain ? "PLAIN · without sales tax" : "Ledger posts automatically on submit"}</Badge>
         <div className="ml-auto flex gap-2">
           <Btn variant="outline" onClick={() => save("save")} loading={busy === "save"}><Save size={15} /> Save Draft</Btn>

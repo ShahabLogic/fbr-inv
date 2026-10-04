@@ -37,7 +37,7 @@ export default function PurchasesPage() {
         <p className="text-sm text-[var(--muted)]">{rows.length} purchase invoices · submitting receives stock & posts AP</p>
         <Link href="/purchases/new"><Btn><Plus size={16} /> New Purchase</Btn></Link>
       </div>
-      <Filters value={filters} onChange={setFilters} showSearch={false}
+      <Filters value={filters} onChange={setFilters} showSearch showAmount
         partyOptions={(suppliers || []).map((s) => ({ id: s.id, label: s.name, hint: s.ntn || undefined }))}
         partyLabel="Any supplier…" />
 
