@@ -287,8 +287,8 @@ export default function NewInvoicePage() {
                       </div>
                     ) : null}
                   </td>
-                  <td><Input className="!text-[15px] !py-2.5" type="number" min={0} step="any" value={l.qty || ""} onChange={(e) => setLine(l.key, { qty: Number(e.target.value) })} /></td>
-                  <td><Input className="!text-[15px] !py-2.5" type="number" min={0} step="any" value={l.rate || ""} onChange={(e) => setLine(l.key, { rate: Number(e.target.value) })} /></td>
+                  <td><Input className="!text-[14px] !py-1.5 min-w-[75px]" type="number" min={0} step="any" value={l.qty || ""} onChange={(e) => setLine(l.key, { qty: Number(e.target.value) })} /></td>
+                  <td><Input className="!text-[14px] !py-1.5 min-w-[95px]" type="number" min={0} step="any" value={l.rate || ""} onChange={(e) => setLine(l.key, { rate: Number(e.target.value) })} /></td>
                   <td className="font-semibold whitespace-nowrap">{fmt.money(c.net)}</td>
                   {!plain ? (
                     <td className="space-y-1.5 text-left align-top">
@@ -309,7 +309,7 @@ export default function NewInvoicePage() {
                       {l.tax_basis && l.tax_basis !== "sales_value" ? (
                         <div className="flex items-center gap-1.5">
                           <span className="text-[11px] text-[var(--warn)] font-semibold whitespace-nowrap">MRP ×{l.tax_basis === "fixed_notified" ? "1 (fixed)" : "qty"}:</span>
-                          <Input type="number" className="!text-[13px] w-24" value={l.retail_price || ""} onChange={(e) => setLine(l.key, { retail_price: Number(e.target.value) })} />
+                          <Input type="number" className="!text-[13px] !py-1 min-w-[80px]" value={l.retail_price || ""} onChange={(e) => setLine(l.key, { retail_price: Number(e.target.value) })} />
                         </div>
                       ) : null}
                     </td>
@@ -323,10 +323,10 @@ export default function NewInvoicePage() {
                         <Input className="!text-[11px] !py-1" type="number" step="any" placeholder="CT %" title="Custom tax rate" value={l.customRate} onChange={(e) => setLine(l.key, { customRate: e.target.value })} />
                       </div>
                     ) : null}
-                    <div className="flex gap-1 mt-1.5">
-                      <Input className="!text-[11px] !py-1 w-[74px]" placeholder="Batch" title="Batch / Lot" value={l.batch} onChange={(e) => setLine(l.key, { batch: e.target.value })} />
-                      <Input className="!text-[11px] !py-1" type="date" title="Mfg date" value={l.mfg_date} onChange={(e) => setLine(l.key, { mfg_date: e.target.value })} />
-                      <Input className="!text-[11px] !py-1" type="date" title="Expiry date" value={l.exp_date} onChange={(e) => setLine(l.key, { exp_date: e.target.value })} />
+                    <div className="flex flex-wrap gap-1 mt-1.5">
+                      <Input className="!text-[11px] !py-1 min-w-[80px] flex-1" placeholder="Batch" title="Batch / Lot" value={l.batch} onChange={(e) => setLine(l.key, { batch: e.target.value })} />
+                      <Input className="!text-[11px] !py-1 min-w-[105px] flex-1" type="date" title="Mfg date" value={l.mfg_date} onChange={(e) => setLine(l.key, { mfg_date: e.target.value })} />
+                      <Input className="!text-[11px] !py-1 min-w-[105px] flex-1" type="date" title="Expiry date" value={l.exp_date} onChange={(e) => setLine(l.key, { exp_date: e.target.value })} />
                     </div>
                   </td>
                   <td className="!text-right font-bold whitespace-nowrap">{fmt.money(c.total)}</td>
