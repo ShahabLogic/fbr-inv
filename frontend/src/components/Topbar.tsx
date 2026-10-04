@@ -11,8 +11,9 @@ import { api } from "@/lib/api";
 const TITLES: [string, string][] = [
   ["/dashboard", "Dashboard"], ["/pos", "POS Terminal"], ["/invoices", "Invoices"],
   ["/customers", "Customers"], ["/items", "Items & Catalog"], ["/stock", "Stock Management"],
-  ["/fbr", "FBR Center"], ["/accounting", "Ledger & Accounts"], ["/reports", "Reports & Analytics"],
-  ["/integrations", "Gateway Integrations"], ["/settings", "Settings"],
+  ["/fbr", "FBR Center"], ["/ledger", "Party Ledger"], ["/accounting", "GL & Accounts"], ["/reports", "Reports & Analytics"],
+  ["/purchases", "Purchases"], ["/suppliers", "Suppliers"], ["/admin", "Hosting Admin"],
+  ["/integrations", "Gateway Integrations"], ["/settings", "Settings"], ["/guide", "Usage Guide"],
 ];
 
 export function Topbar({ onMenu }: { onMenu: () => void }) {
@@ -73,6 +74,11 @@ export function Topbar({ onMenu }: { onMenu: () => void }) {
         </div>
 
         {/* company switcher */}
+        {me?.user?.is_superuser ? (
+          <span className="hidden md:inline-flex items-center gap-1 text-[10.5px] font-extrabold tracking-wider text-[var(--primary)] border border-[var(--primary)]/40 bg-[var(--primary)]/10 rounded-full px-2.5 py-1" title="Superuser — open any workspace from /admin">
+            SU
+          </span>
+        ) : null}
         <div className="relative">
           <Btn variant="outline" size="sm" onClick={() => setMenu(menu === "company" ? "" : "company")}>
             <span className="w-5 h-5 rounded-md grad-primary text-white grid place-items-center text-[10px] font-extrabold">{company?.abbr?.slice(0, 2)}</span>
@@ -81,8 +87,8 @@ export function Topbar({ onMenu }: { onMenu: () => void }) {
           </Btn>
           {menu === "company" ? (
             <div className={Drop}>
-              <div className="px-3 py-1.5 text-[11px] uppercase tracking-wider font-bold text-[var(--muted)]">Workspaces</div>
-              {me?.companies.map((c) => (
+              <div className="px-3 py-1.5 text-[11px] uppercase tracking-wider font-bold text-[var(--muted)]">{me?.user?.is_superuser ? "All workspaces (superuser)" : "Workspaces"}</div>
+              {(me?.companies || []).map((c) => (
                 <button key={c.id} className={Item} onClick={() => { setCompany(c); setMenu(""); }}>
                   <span className="w-6 h-6 rounded-lg grad-primary text-white grid place-items-center text-[10px] font-bold">{c.abbr?.slice(0, 2)}</span>
                   <span className="truncate">{c.name}</span>

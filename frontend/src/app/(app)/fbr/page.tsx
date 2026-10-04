@@ -5,6 +5,7 @@ import { CloudUpload, Database, Settings2, Eye } from "lucide-react";
 import { api, fmt } from "@/lib/api";
 import { useApp } from "@/components/AppContext";
 import { Badge, Banner, Btn, Card, Field, Input, Modal, Select, Spinner, Switch, Tabs } from "@/components/ui";
+import { Filters, FilterState, emptyFilters, filtersToParams } from "@/components/Filters";
 import type { FBRMasters, FBRSettings, Invoice } from "@/lib/types";
 
 export default function FBRCenterPage() {
@@ -22,15 +23,17 @@ export default function FBRCenterPage() {
 
   const [taxProfiles, setTaxProfiles] = useState<any[]>([]);
 
+  const [filters, setFilters] = useState<FilterState>({ ...emptyFilters });
+
   const load = async () => {
-    const [m, s, i, tp] = await Promise.all([api.get("/fbr/masters/?limit=300"), api.get("/fbr/settings/"), api.get("/invoices/"), api.get("/tax-profiles/")]);
+    const [m, s, i, tp] = await Promise.all([api.get("/fbr/masters/?limit=300"), api.get("/fbr/settings/"), api.get(`/invoices/${filtersToParams(filters)}`), api.get("/tax-profiles/")]);
     setMasters(m);
     setSettings(s);
     setForm(s);
-    setInvoices(i);
+    setInvoices(i.results || i || []);
     setTaxProfiles(tp || []);
   };
-  useEffect(() => { if (company) load().catch((e) => toast(e.message, "err")); }, [company]);
+  useEffect(() => { if (company) load().catch((e) => toast(e.message, "err")); }, [company, filters]);
   useEffect(() => { const h = () => load().catch(() => {}); window.addEventListener("company-changed", h); return () => window.removeEventListener("company-changed", h); }, [company]);
 
   const save = async () => {
@@ -73,6 +76,7 @@ export default function FBRCenterPage() {
 
       {tab === "Send Queue" ? (
         <div className="space-y-4">
+          <Filters value={filters} onChange={setFilters} showSearch={false} />
           <div className="grid grid-cols-3 gap-4">
             <Card><div className="text-[12px] font-semibold text-[var(--muted)] uppercase">Ready To Send</div><div className="text-[28px] font-extrabold text-[var(--warn)]">{pending.length}</div></Card>
             <Card><div className="text-[12px] font-semibold text-[var(--muted)] uppercase">Accepted By FBR</div><div className="text-[28px] font-extrabold text-[var(--ok)]">{sent.length}</div></Card>

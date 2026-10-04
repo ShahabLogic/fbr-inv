@@ -1,7 +1,8 @@
 "use client";
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
-import { Plus } from "lucide-react";
+import Link from "next/link";
+import { BookOpen, Plus } from "lucide-react";
 import { api, fmt } from "@/lib/api";
 import { useApp } from "@/components/AppContext";
 import { Badge, Btn, Spinner } from "@/components/ui";
@@ -35,6 +36,11 @@ export default function SuppliersPage() {
         { key: "address", label: "Address", render: (r) => <span className="text-[12.5px] text-[var(--muted)]">{r.address || "—"}</span> },
         { key: "outstanding", label: "AP Balance", render: (r) => <span className={`font-bold ${r.outstanding > 0 ? "text-[var(--warn)]" : "text-[var(--ok)]"}`}>{fmt.money(r.outstanding)}</span> },
         { key: "is_active", label: "Status", render: (r) => r.is_active ? <Badge color="text-[var(--ok)] border-[var(--ok)]">Active</Badge> : <Badge>Inactive</Badge> },
+        { key: "id", label: <div className="text-right">Ledger</div>, render: (r) => (
+          <div className="text-right" onClick={(e) => e.stopPropagation()}>
+            <Link href={`/ledger?party=supplier:${r.id}`}><Btn variant="ghost" size="sm" title="Party ledger"><BookOpen size={14} /></Btn></Link>
+          </div>
+        ) },
       ]} rows={rows} onRow={(r) => router.push(`/suppliers/${r.id}`)} searchKeys={["name", "contact_person", "phone", "ntn"]} exportUrl="/export/suppliers/" emptyTitle="No suppliers yet" />
 
       <SupplierModal open={open} onClose={() => setOpen(false)} onSaved={(s) => { toast("Supplier created"); load().catch(() => {}); router.push(`/suppliers/${s.id}`); }} />

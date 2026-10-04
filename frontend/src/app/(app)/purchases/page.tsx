@@ -7,6 +7,7 @@ import { api, fmt } from "@/lib/api";
 import { useApp } from "@/components/AppContext";
 import { Badge, Btn, Spinner } from "@/components/ui";
 import { DataTable } from "@/components/DataTable";
+import { Filters, FilterState, emptyFilters, filtersToParams } from "@/components/Filters";
 import type { PurchaseInvoice } from "@/lib/types";
 
 const statusColor: Record<string, string> = {
@@ -19,9 +20,13 @@ export default function PurchasesPage() {
   const { company } = useApp();
   const router = useRouter();
   const [rows, setRows] = useState<PurchaseInvoice[] | null>(null);
+  const [filters, setFilters] = useState<FilterState>({ ...emptyFilters });
+  const [suppliers, setSuppliers] = useState<any[]>([]);
+  useEffect(() => { if (company) api.get("/suppliers/").then((d) => setSuppliers(d.results || d || [])).catch(() => {}); }, [company]);
 
-  const load = async () => setRows(await api.get("/purchases/"));
-  useEffect(() => { if (company) { setRows(null); load().catch(() => setRows([])); } }, [company]);
+  const q = filtersToParams(filters).replace("customer=", "supplier=");
+  const load = async () => setRows(await api.get(`/purchases/${q}`));
+  useEffect(() => { if (company) { load().catch(() => setRows([])); } }, [company, q]);
   useEffect(() => { const h = () => load().catch(() => {}); window.addEventListener("company-changed", h); return () => window.removeEventListener("company-changed", h); }, [company]);
 
   if (!rows) return <Spinner />;
@@ -32,6 +37,9 @@ export default function PurchasesPage() {
         <p className="text-sm text-[var(--muted)]">{rows.length} purchase invoices · submitting receives stock & posts AP</p>
         <Link href="/purchases/new"><Btn><Plus size={16} /> New Purchase</Btn></Link>
       </div>
+      <Filters value={filters} onChange={setFilters} showSearch={false}
+        partyOptions={(suppliers || []).map((s) => ({ id: s.id, label: s.name, hint: s.ntn || undefined }))}
+        partyLabel="Any supplier…" />
 
       <DataTable cols={[
         { key: "name", label: "Purchase", render: (r) => <div><div className="font-bold">{r.name || `Draft #${r.id}`}</div><div className="text-[11px] text-[var(--muted)]">{r.posting_date}</div></div> },

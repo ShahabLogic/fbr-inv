@@ -53,6 +53,12 @@ _routes = [
     ("public/invoice/<str:token>/", views.public_invoice),
     ("public/fbr-status/<str:number>/", views.public_invoice_fbr_status),
     ("export/<str:what>/", views.export_csv),
+    ("party-ledger/", views.party_ledger),
+    ("admin-panel/users/", views.admin_users),
+    ("admin-panel/users/<int:uid>/", views.admin_user_detail),
+    ("admin-panel/companies/", views.admin_companies),
+    ("admin-panel/companies/<int:cid>/patch/", views.admin_company_patch),
+    ("admin-panel/companies/<int:cid>/members/", views.admin_company_members),
 ]
 
 # Every route is served WITH and WITHOUT a trailing slash: the Next.js rewrite

@@ -5,16 +5,17 @@ import { api, fmt } from "@/lib/api";
 import { useApp } from "@/components/AppContext";
 import { Badge, Btn, Card, Field, Input, Spinner, Tabs } from "@/components/ui";
 import { DataTable } from "@/components/DataTable";
+import { Filters, FilterState, emptyFilters, filtersToRange } from "@/components/Filters";
 
 /** Upstream fixture parity: "FBR Sales Summary" report — every submitted
     invoice with its FBR number + per-component tax columns. */
-function FBRSalesSummary({ from, to }: { from: string; to: string }) {
+function FBRSalesSummary({ from, to, due }: { from: string; to: string; due: string }) {
   const { company } = useApp();
   const [rows, setRows] = useState<any[]>([]);
-  const load = () => api.get("/invoices/")
-    .then((all: any[]) => setRows(all.filter((i) => i.posting_date >= from && i.posting_date <= to && i.status !== "draft" && i.status !== "cancelled")))
+  const load = () => api.get(`/invoices/?from=${from}&to=${to}${due ? `&due=${due}` : ""}`)
+    .then((d: any) => setRows((d.results || d || []).filter((i: any) => i.status !== "draft" && i.status !== "cancelled")))
     .catch(() => setRows([]));
-  useEffect(() => { if (company) load(); }, [company, from, to]);
+  useEffect(() => { if (company) load(); }, [company, from, to, due]);
   const comp = (inv: any, label: string) => (inv.tax_breakdown || []).find((b: any) => b.label === label)?.amount || 0;
   const T = rows.reduce((a, r) => ({
     net: a.net + Number(r.net_total), st: a.st + comp(r, "Sales Tax"), ft: a.ft + comp(r, "Further Tax"),
@@ -44,13 +45,14 @@ function FBRSalesSummary({ from, to }: { from: string; to: string }) {
 
 /** Upstream fixture parity: "FBR Item Wise" report — invoice-item grain with
     UoM + tax components, like the ERPNext report/FBR return view. */
-function FBRItemWise({ from, to }: { from: string; to: string }) {
+function FBRItemWise({ from, to, due }: { from: string; to: string; due: string }) {
   const { company } = useApp();
   const [rows, setRows] = useState<any[]>([]);
-  const load = () => api.get("/invoices/").then((all: any[]) => {
+  const load = () => api.get(`/invoices/?from=${from}&to=${to}${due ? `&due=${due}` : ""}`).then((d: any) => {
+    const all = d.results || d || [];
     const flat: any[] = [];
-    all.filter((i) => i.posting_date >= from && i.posting_date <= to && !["draft", "cancelled"].includes(i.status))
-      .forEach((i) => i.items.forEach((l: any) => flat.push({
+    all.filter((i: any) => !["draft", "cancelled"].includes(i.status))
+      .forEach((i: any) => i.items.forEach((l: any) => flat.push({
         id: `${i.id}-${l.id}`, invoice: i.name, date: i.posting_date,
         item_code: l.item_code, item_name: l.item_name, uom: l.uom_name || "",
         qty: Number(l.qty), rate: Number(l.rate), net: Number(l.net_amount || 0),
@@ -86,17 +88,19 @@ function FBRItemWise({ from, to }: { from: string; to: string }) {
 export default function ReportsPage() {
   const { company } = useApp();
   const [tab, setTab] = useState("Sales");
-  const [range, setRange] = useState({ from: new Date(Date.now() - 29 * 86400000).toISOString().slice(0, 10), to: new Date().toISOString().slice(0, 10) });
+  const [filters, setFilters] = useState<FilterState>({ ...emptyFilters });
+  const range = filtersToRange(filters);
   const [sales, setSales] = useState<any[] | null>(null);
   const [totals, setTotals] = useState<any>(null);
   const [itemWise, setItemWise] = useState<any[]>([]);
 
+  const rangeKey = `${filters.period}|${filters.date}|${filters.month}|${filters.year}|${filters.from}|${filters.to}|${filters.due}`;
   const load = async () => {
-    const s = await api.get(`/reports/sales/?from=${range.from}&to=${range.to}`);
+    const s = await api.get(`/reports/sales/?from=${range.from}&to=${range.to}${filters.due ? `&due=${filters.due}` : ""}`);
     setSales(s.rows); setTotals(s.totals); setItemWise(s.items);
   };
-  useEffect(() => { if (company) { setSales(null); load().catch(() => setSales([])); } }, [company, range]);
-  useEffect(() => { const h = () => load().catch(() => {}); window.addEventListener("company-changed", h); return () => window.removeEventListener("company-changed", h); }, [company, range]);
+  useEffect(() => { if (company) { setSales(null); load().catch(() => setSales([])); } }, [company, rangeKey]);
+  useEffect(() => { const h = () => load().catch(() => {}); window.addEventListener("company-changed", h); return () => window.removeEventListener("company-changed", h); }, [company]);
 
   const chart = (sales || []).map((r) => ({ ...r, day: r.day?.slice(8, 10) + "/" + r.day?.slice(5, 7), total: Number(r.total) }));
 
@@ -108,8 +112,6 @@ export default function ReportsPage() {
           <p className="text-sm text-[var(--muted)]">FBR-ready sales analytics with exports.</p>
         </div>
         <div className="ml-auto flex items-end gap-2">
-          <Field label="From"><Input type="date" value={range.from} onChange={(e) => setRange({ ...range, from: e.target.value })} /></Field>
-          <Field label="To"><Input type="date" value={range.to} onChange={(e) => setRange({ ...range, to: e.target.value })} /></Field>
           <Btn variant="outline" onClick={() => window.print()} className="mb-px">Print</Btn>
         </div>
       </div>
@@ -130,8 +132,9 @@ export default function ReportsPage() {
         "Sales Summary Cards", "Purchase Summary Cards", "Purchase Receipts", "Trial Balance", "Party TB",
       ]} active={tab} onChange={setTab} />
 
-      {tab === "FBR Sales Summary" ? <FBRSalesSummary from={range.from} to={range.to} /> : null}
-      {tab === "FBR Item Wise" ? <FBRItemWise from={range.from} to={range.to} /> : null}
+      <Filters value={filters} onChange={setFilters} showSearch={false} />
+      {tab === "FBR Sales Summary" ? <FBRSalesSummary from={range.from} to={range.to} due={filters.due} /> : null}
+      {tab === "FBR Item Wise" ? <FBRItemWise from={range.from} to={range.to} due={filters.due} /> : null}
       {tab === "POS Closing" ? <POSClosing from={range.from} to={range.to} /> : null}
       {tab === "Trial Balance" ? <TrialBalance from={range.from} to={range.to} /> : null}
       {tab === "Party TB" ? <PartyTB from={range.from} to={range.to} /> : null}
@@ -268,7 +271,7 @@ function PartyTB({ from, to }: { from: string; to: string }) {
 function useFetchRows(url: string, deps: any[]) {
   const { company } = useApp();
   const [rows, setRows] = useState<any[]>([]);
-  useEffect(() => { if (company) api.get(url).then((r: any) => setRows(Array.isArray(r) ? r : (r.rows || []))).catch(() => setRows([])); }, deps);
+  useEffect(() => { if (company) api.get(url).then((r: any) => setRows(Array.isArray(r) ? r : (r.rows || r.results || []))).catch(() => setRows([])); }, deps);
   return rows;
 }
 const inRange = (d: string, from: string, to: string) => (!d || (d >= from && d <= to));

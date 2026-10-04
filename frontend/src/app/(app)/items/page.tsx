@@ -149,12 +149,17 @@ export default function ItemsPage() {
       {/* barcode view */}
       <Modal open={!!barcodeFor} onClose={() => setBarcodeFor(null)} title="Item Barcode (CODE-128)">
         {barcodeFor ? (
-          <div className="text-center space-y-3 print-area">
+          <div className="text-center space-y-3 print-area print-label-target">
             <div className="font-bold">{barcodeFor.name}</div>
             <img src={barcodeFor.data_uri} alt={barcodeFor.barcode} className="mx-auto max-w-full rounded-lg bg-white p-4" />
             <div className="font-mono text-[13px] tracking-widest">{barcodeFor.barcode}</div>
             <div className="font-extrabold">{fmt.money(barcodeFor.price)}</div>
-            <Btn className="no-print" variant="outline" size="sm" onClick={() => window.print()}>Print label</Btn>
+            <Btn className="no-print" variant="outline" size="sm" onClick={() => {
+              document.body.classList.add("print-label");
+              const restore = () => document.body.classList.remove("print-label");
+              window.addEventListener("afterprint", restore, { once: true });
+              window.print();
+            }}>Print label</Btn>
           </div>
         ) : null}
       </Modal>

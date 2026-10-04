@@ -30,7 +30,8 @@ class CompanySerializer(serializers.ModelSerializer):
     class Meta:
         model = Company
         fields = ["id", "name", "abbr", "business_name", "ntn_cnic", "province", "address", "phone", "email",
-                  "currency", "logo_text", "bank_details", "letterhead_text", "invoice_prefix", "role", "members", "created_at"]
+                  "currency", "logo_text", "bank_details", "letterhead_text", "invoice_prefix", "role", "members",
+                  "plain_invoice_default", "created_at"]
 
 
 # ------------------------------------------------------- FBR global masters
@@ -96,6 +97,13 @@ class ItemSerializer(serializers.ModelSerializer):
     et_rate = serializers.FloatField(source="tax_profile.extra_tax_rate", read_only=True)
     basis = serializers.CharField(source="tax_profile.basis", read_only=True)
     sale_type_id_from_profile = serializers.IntegerField(source="tax_profile.sale_type_id", read_only=True)
+    sale_type_name = serializers.CharField(source="tax_profile.sale_type.name", read_only=True)
+    fed_rate = serializers.FloatField(source="tax_profile.fed_rate", read_only=True)
+    default_sro_schedule = serializers.IntegerField(source="tax_profile.default_sro_schedule_id", read_only=True)
+    default_sro_schedule_name = serializers.CharField(source="tax_profile.default_sro_schedule.name", read_only=True)
+    default_sro_item = serializers.IntegerField(source="tax_profile.default_sro_item_id", read_only=True)
+    default_sro_item_name = serializers.CharField(source="tax_profile.default_sro_item.name", read_only=True)
+    profile_desc = serializers.CharField(source="tax_profile.description", read_only=True)
 
     class Meta:
         model = Item
@@ -103,7 +111,9 @@ class ItemSerializer(serializers.ModelSerializer):
                   "hs_code", "hs_code_name", "barcode", "is_stock", "sale_price",
                   "cost_price", "retail_price", "tax_profile", "tax_profile_name", "reorder_level",
                   "image_emoji", "is_active", "stock_qty",
-                  "st_rate", "ft_rate", "et_rate", "basis", "sale_type_id_from_profile"]
+                  "st_rate", "ft_rate", "et_rate", "basis", "sale_type_id_from_profile",
+                  "sale_type_name", "fed_rate", "default_sro_schedule", "default_sro_schedule_name",
+                  "default_sro_item", "default_sro_item_name", "profile_desc"]
 
     def get_stock_qty(self, obj):
         from django.db.models import Sum
@@ -148,16 +158,18 @@ class InvoiceItemSerializer(serializers.ModelSerializer):
     item_name = serializers.CharField(source="item.name", read_only=True)
     uom_name = serializers.CharField(source="uom.name", read_only=True)
     sale_type_name = serializers.CharField(source="sale_type.name", read_only=True)
+    hs_code_name = serializers.CharField(source="hs_code.code", read_only=True)
 
     class Meta:
         model = InvoiceItem
         fields = ["id", "item", "item_code", "item_name", "uom_name", "description", "qty", "rate",
-                  "uom", "hs_code", "sale_type", "sale_type_name", "sro_schedule_no", "sro_item_sno",
+                  "uom", "hs_code", "hs_code_name", "sale_type", "sale_type_name", "sro_schedule_no", "sro_item_sno",
                   "tax_profile_name", "tax_basis", "retail_price",
                   "sales_tax_rate", "further_tax_rate", "extra_tax_rate", "fed_rate", "taxable_value",
+                  "custom_tax_label", "custom_tax_rate", "custom_tax",
                   "batch", "mfg_date", "exp_date",
                   "net_amount", "sales_tax", "further_tax", "extra_tax", "fed", "total_tax", "gross_amount"]
-        read_only_fields = ["net_amount", "sales_tax", "further_tax", "extra_tax", "fed", "total_tax",
+        read_only_fields = ["net_amount", "sales_tax", "further_tax", "extra_tax", "fed", "custom_tax", "total_tax",
                             "gross_amount", "tax_profile_name", "tax_basis"]
 
 
@@ -169,7 +181,7 @@ class InvoiceSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = Invoice
-        fields = ["id", "name", "kind", "customer", "customer_name", "posting_date", "due_date",
+        fields = ["id", "name", "kind", "tax_mode", "customer", "customer_name", "posting_date", "due_date",
                   "currency", "status", "status_display", "is_pos", "session", "ref_invoice",
                   "invoice_type_fbr", "scenario", "tax_payer_type", "buyer_province",
                   "buyer_ntn_cnic", "seller_ntn_cnic",
@@ -194,6 +206,9 @@ class InvoiceSerializer(serializers.ModelSerializer):
 
     def create(self, validated):
         items = validated.pop("items", [])
+        co = validated.get("company")
+        if not validated.get("tax_mode"):
+            validated["tax_mode"] = "plain" if getattr(co, "plain_invoice_default", False) else "standard"
         inv = Invoice.objects.create(**validated)
         self._save_items(inv, items)
         _recalc(inv)
@@ -213,9 +228,14 @@ class InvoiceSerializer(serializers.ModelSerializer):
         return instance
 
     def _save_items(self, inv, items):
+        override_keys = ("sales_tax_rate", "further_tax_rate", "extra_tax_rate", "fed_rate",
+                         "custom_tax_label", "custom_tax_rate")
         for it in items:
             obj = InvoiceItem(invoice=inv, **it)
-            _compute_line(obj)
+            # UI sends component rates directly; profile resolution happens first,
+            # any explicitly-sent rate then wins (per-line tax adjustment).
+            ov = {k: it[k] for k in override_keys if k in it and it[k] not in (None, "")}
+            _compute_line(obj, overrides=ov)
             obj.save()
 
 
@@ -303,7 +323,7 @@ class IntegrationSerializer(serializers.ModelSerializer):
 class UserSerializer(serializers.ModelSerializer):
     class Meta:
         model = User
-        fields = ["id", "username", "email", "first_name", "last_name"]
+        fields = ["id", "username", "email", "first_name", "last_name", "is_staff", "is_superuser"]
 
 
 # ------------------------------------------------------ line computation
@@ -330,9 +350,16 @@ def _base_for(basis, sv, rp, mv):
     return sv
 
 
-def _compute_line(line: InvoiceItem):
+def _compute_line(line: InvoiceItem, overrides: dict | None = None):
     """Mirror of the upstream FBR app tax engine: main basis + per-component
-    bases, FED, manual taxable value, and profile-driven SRO/sale-type defaults."""
+    bases, FED, manual taxable value, and profile-driven SRO/sale-type defaults.
+
+    `overrides` (POS/UI line editor) adjusts per-line component rates after
+    profile resolution: sales_tax_rate / further_tax_rate / extra_tax_rate /
+    fed_rate / custom_tax_label / custom_tax_rate.
+    Plain-mode invoices (tax_mode='plain') keep item/master defaults but
+    charge zero tax of any kind.
+    """
     from decimal import Decimal
 
     qty = Decimal(line.qty or 0)
@@ -340,6 +367,8 @@ def _compute_line(line: InvoiceItem):
     sv = (qty * rate).quantize(Decimal("0.01"))
     rp = (Decimal(line.retail_price or 0) * qty).quantize(Decimal("0.01"))
     mv = Decimal(line.taxable_value or 0).quantize(Decimal("0.01"))
+
+    plain = bool(getattr(line.invoice, "tax_mode", "standard") == "plain")
 
     company = line.invoice.company if line.invoice else None
     settings = _settings_for(company) if company else None
@@ -378,6 +407,18 @@ def _compute_line(line: InvoiceItem):
         line.retail_price = line.item.retail_price
         rp = (Decimal(line.retail_price or 0) * qty).quantize(Decimal("0.01"))
 
+    # per-line overrides (POS adjust-taxes / invoice-new line editor)
+    ov = overrides or {}
+    for k in ("sales_tax_rate", "further_tax_rate", "extra_tax_rate", "fed_rate",
+              "custom_tax_label", "custom_tax_rate"):
+        if ov.get(k) not in (None, ""):
+            setattr(line, k, ov[k])
+
+    if plain:
+        line.tax_profile_name = ""
+        line.sales_tax_rate = line.further_tax_rate = line.extra_tax_rate = line.fed_rate = 0.0
+        line.custom_tax_rate = 0.0
+
     if not line.tax_basis:
         line.tax_basis = "sales_value"
     net = _base_for(line.tax_basis, sv, rp, mv)
@@ -386,7 +427,8 @@ def _compute_line(line: InvoiceItem):
     line.further_tax = (_base_for(further_basis, sv, rp, mv) * Decimal(line.further_tax_rate) / 100).quantize(Decimal("0.01"))
     line.extra_tax = (_base_for(extra_basis, sv, rp, mv) * Decimal(line.extra_tax_rate) / 100).quantize(Decimal("0.01"))
     line.fed = (_base_for(fed_basis, sv, rp, mv) * Decimal(getattr(line, "fed_rate", 0.0) or 0.0) / 100).quantize(Decimal("0.01"))
-    line.total_tax = (line.sales_tax + line.further_tax + line.extra_tax + line.fed).quantize(Decimal("0.01"))
+    line.custom_tax = (net * Decimal(getattr(line, "custom_tax_rate", 0.0) or 0.0) / 100).quantize(Decimal("0.01"))
+    line.total_tax = (line.sales_tax + line.further_tax + line.extra_tax + line.fed + line.custom_tax).quantize(Decimal("0.01"))
     line.gross_amount = (net + line.total_tax).quantize(Decimal("0.01"))
 
 
@@ -401,15 +443,26 @@ def _recalc(inv: Invoice):
     )
     inv.net_total = agg["net"] or 0
     inv.total_tax = agg["tax"] or 0
+    if inv.tax_mode == "plain":
+        inv.total_tax = 0
     breakdown = []
-    if agg["st"]:
-        breakdown.append({"label": "Sales Tax", "amount": float(agg["st"])})
-    if agg["ft"]:
-        breakdown.append({"label": "Further Tax", "amount": float(agg["ft"])})
-    if agg["et"]:
-        breakdown.append({"label": "Extra Tax", "amount": float(agg["et"])})
-    if agg["fed"]:
-        breakdown.append({"label": "FED", "amount": float(agg["fed"])})
+    if inv.tax_mode != "plain":
+        if agg["st"]:
+            breakdown.append({"label": "Sales Tax", "amount": float(agg["st"])})
+        if agg["ft"]:
+            breakdown.append({"label": "Further Tax", "amount": float(agg["ft"])})
+        if agg["et"]:
+            breakdown.append({"label": "Extra Tax", "amount": float(agg["et"])})
+        if agg["fed"]:
+            breakdown.append({"label": "FED", "amount": float(agg["fed"])})
+        # custom POS/UI taxes, grouped per label
+        custom = inv.items.exclude(custom_tax=0).values_list("custom_tax_label", "custom_tax")
+        grouped: dict = {}
+        for label, amt in custom:
+            grouped[label or "Custom Tax"] = grouped.get(label or "Custom Tax", 0) + float(amt or 0)
+        for label, amt in grouped.items():
+            if amt:
+                breakdown.append({"label": label, "amount": round(amt, 2)})
     inv.tax_breakdown = breakdown
     inv.grand_total = (Decimal(inv.net_total) + Decimal(inv.total_tax) - Decimal(inv.discount_amount or 0)).quantize(Decimal("0.01"))
     inv.save(update_fields=["net_total", "total_tax", "tax_breakdown", "grand_total"])

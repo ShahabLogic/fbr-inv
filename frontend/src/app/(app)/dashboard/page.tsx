@@ -18,7 +18,7 @@ export default function DashboardPage() {
 
   if (!data) return <Spinner label="Building your dashboard…" />;
   const k = data.kpis;
-  const series = data.sales_series.map((s) => ({ ...s, day: s.date.slice(8, 10) + "/" + s.date.slice(5, 7) }));
+  const series = (data.sales_series || []).map((s) => ({ ...s, day: s.date.slice(8, 10) + "/" + s.date.slice(5, 7) }));
 
   return (
     <div className="space-y-6">
@@ -69,7 +69,7 @@ export default function DashboardPage() {
           <h3 className="font-bold mb-4">Top selling items</h3>
           <div className="h-[260px]">
             <ResponsiveContainer width="100%" height="100%">
-              <BarChart data={data.top_items.map((t) => ({ name: String(t.items__item__name).slice(0, 14), qty: Number(t.qty), amount: Number(t.amount) }))} layout="vertical">
+              <BarChart data={(data.top_items || []).map((t) => ({ name: String(t.items__item__name).slice(0, 14), qty: Number(t.qty), amount: Number(t.amount) }))} layout="vertical">
                 <XAxis type="number" hide />
                 <YAxis type="category" dataKey="name" width={110} tick={{ fill: "var(--muted)", fontSize: 11 }} axisLine={false} tickLine={false} />
                 <Tooltip contentStyle={{ background: "var(--card)", border: "1px solid var(--border)", borderRadius: 10, fontSize: 13 }} />
@@ -89,7 +89,7 @@ export default function DashboardPage() {
           <table className="w-full tbl text-sm">
             <thead><tr><th>Invoice</th><th>Customer</th><th>Date</th><th>Status</th><th className="!text-right">Total</th></tr></thead>
             <tbody>
-              {data.recent_invoices.map((iv) => (
+              {(data.recent_invoices || []).map((iv) => (
                 <tr key={iv.id} onClick={() => location.assign(`/invoices/${iv.id}`)}>
                   <td className="font-semibold">{iv.name || `Draft #${iv.id}`} {iv.is_pos ? <Badge color="text-[var(--accent)]">POS</Badge> : null}</td>
                   <td>{iv.customer_name}</td>
@@ -107,7 +107,7 @@ export default function DashboardPage() {
           <div className="flex items-center gap-2 mb-4"><Package size={16} className="text-[var(--warn)]" /><h3 className="font-bold">Low stock alerts</h3></div>
           {data.low_stock.length === 0 ? <p className="text-sm text-[var(--muted)]">All stocked up 🎉</p> : (
             <div className="space-y-2.5">
-              {data.low_stock.map((s, i) => (
+              {(data.low_stock || []).map((s, i) => (
                 <div key={i} className="flex items-center justify-between rounded-[10px] border border-[var(--border)] bg-[var(--bg-soft)] px-3 py-2.5">
                   <div>
                     <div className="text-[13px] font-bold">{s.item__name}</div>

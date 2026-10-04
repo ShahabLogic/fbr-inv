@@ -5,6 +5,8 @@ import { api, fmt } from "@/lib/api";
 import { useApp } from "@/components/AppContext";
 import { Badge, Banner, Btn, Card, Field, Input, Modal, Select, Spinner, Tabs } from "@/components/ui";
 import { DataTable } from "@/components/DataTable";
+import { Filters, FilterState, emptyFilters, filtersToParams } from "@/components/Filters";
+import { Combobox } from "@/components/Combobox";
 import type { Item, Warehouse } from "@/lib/types";
 
 export default function StockPage() {
@@ -30,18 +32,21 @@ export default function StockPage() {
   const [entry, setEntry] = useState<any>({ entry_type: "receive", posting_date: new Date().toISOString().slice(0, 10), remarks: "", rows: [] as any[] });
   const [busy, setBusy] = useState(false);
   const [whFilter, setWhFilter] = useState("");
+  const [entryTypeFilter, setEntryTypeFilter] = useState("");
+  const [filters, setFilters] = useState<FilterState>({ ...emptyFilters });
 
   const load = async () => {
     const w = await api.get("/warehouses/");
     setWarehouses(w);
     if (!whFilter && w[0]) setWhFilter(String(w[0].id));
+    const eq = `${filtersToParams(filters)}${filtersToParams(filters) ? "&" : "?"}${entryTypeFilter ? `entry_type=${entryTypeFilter}&` : ""}`.replace(/[?&]$/, "");
     const [lv, en, it] = await Promise.all([
       api.get(`/stock-levels/?warehouse=${whFilter || w[0]?.id || ""}`),
-      api.get("/stock-entries/"), api.get("/items/?active=true"),
+      api.get(`/stock-entries/${eq}`), api.get("/items/?active=true"),
     ]);
-    setLevels(lv); setEntries(en); setItems(it.filter((i: Item) => i.is_stock));
+    setLevels(lv.results || lv || []); setEntries(en.results || en || []); setItems((it.results || it || []).filter((i: Item) => i.is_stock));
   };
-  useEffect(() => { if (company) load().catch(() => {}); }, [company, whFilter]);
+  useEffect(() => { if (company) load().catch(() => {}); }, [company, whFilter, entryTypeFilter, filters]);
   useEffect(() => { const h = () => load().catch(() => {}); window.addEventListener("company-changed", h); return () => window.removeEventListener("company-changed", h); }, [company, whFilter]);
 
   const addRow = () => setEntry({ ...entry, rows: [...entry.rows, { item: "", qty: 1, rate: 0, source: "", target: String(warehouses[0]?.id || "") }] });
@@ -98,6 +103,13 @@ export default function StockPage() {
       ) : null}
 
       {tab === "Stock Entries" ? (
+        <div className="space-y-3">
+          <div className="flex items-center gap-2">
+            <Select className="!w-44" value={entryTypeFilter} onChange={(e) => setEntryTypeFilter(e.target.value)}>
+              <option value="">Any type</option><option value="receive">Receive</option><option value="issue">Issue</option><option value="transfer">Transfer</option>
+            </Select>
+            <div className="flex-1"><Filters value={filters} onChange={setFilters} showSearch /></div>
+          </div>
           <DataTable cols={[
             { key: "id", label: "Entry", render: (r) => <b>SE-{r.id}</b> },
             { key: "entry_type", label: "Type", render: (r) => {
@@ -108,6 +120,7 @@ export default function StockPage() {
           { key: "remarks", label: "Remarks", render: (r) => <span className="text-[var(--muted)]">{r.remarks || "—"}</span> },
           { key: "lines", label: <div className="text-right">Lines</div>, render: (r) => <div className="text-right">{r.lines}</div> },
         ]} rows={entries} searchKeys={["remarks", "entry_type"]} />
+        </div>
       ) : null}
 
       {tab === "Ledger Entries" ? <SLETable /> : null}
@@ -185,12 +198,36 @@ export default function StockPage() {
 function SLETable() {
   const { company } = useApp();
   const [rows, setRows] = useState<any[] | null>(null);
-  const load = () => api.get("/stock-ledger/").then(setRows).catch(() => setRows([]));
-  useEffect(() => { if (company) { setRows(null); load(); } }, [company]);
+  const [items, setItems] = useState<Item[]>([]);
+  const [warehouses, setWarehouses] = useState<Warehouse[]>([]);
+  const [itemId, setItemId] = useState("");
+  const [whId, setWhId] = useState("");
+  const [voucher, setVoucher] = useState("");
+  const [filters, setFilters] = useState<FilterState>({ ...emptyFilters });
+  useEffect(() => {
+    if (!company) return;
+    api.get("/items/").then((d) => setItems(d.results || d || [])).catch(() => {});
+    api.get("/warehouses/").then((d) => setWarehouses(d.results || d || [])).catch(() => {});
+  }, [company]);
+  const q = `${filtersToParams(filters)}${filtersToParams(filters) ? "&" : "?"}${itemId ? `item=${itemId}&` : ""}${whId ? `warehouse=${whId}&` : ""}${voucher ? `voucher_type=${voucher}` : ""}`.replace(/[?&]$/, "");
+  const load = () => api.get(`/stock-ledger/${q}`).then((d) => setRows(d.results || d || [])).catch(() => setRows([]));
+  useEffect(() => { if (company) { setRows(null); load(); } }, [company, q]);
   useEffect(() => { const h = () => load(); window.addEventListener("company-changed", h); return () => window.removeEventListener("company-changed", h); }, [company]);
   if (!rows) return <Spinner />;
   return (
-    <DataTable cols={[
+    <div className="space-y-3">
+      <div className="flex items-center gap-2 flex-wrap">
+        <div className="w-64"><Combobox value={itemId || null} onChange={(v) => setItemId(v == null ? "" : String(v))}
+          options={(items || []).map((i) => ({ id: i.id, label: i.name, hint: i.code }))} placeholder="Any item…" allowClear /></div>
+        <Select className="!w-44" value={whId} onChange={(e) => setWhId(e.target.value)}>
+          <option value="">Any warehouse</option>{(warehouses || []).map((w) => <option key={w.id} value={w.id}>{w.name}</option>)}
+        </Select>
+        <Select className="!w-44" value={voucher} onChange={(e) => setVoucher(e.target.value)}>
+          <option value="">Any voucher</option><option value="StockEntry">Stock Entry</option><option value="Invoice">Invoice</option><option value="Purchase">Purchase</option><option value="POS">POS</option>
+        </Select>
+      </div>
+      <Filters value={filters} onChange={setFilters} showSearch={false} />
+      <DataTable cols={[
       { key: "date", label: "Date", render: (r: any) => <span className="text-[var(--muted)]">{r.date}</span> },
       { key: "item_name", label: "Item", render: (r: any) => <div><div className="font-bold">{r.item_name}</div><div className="text-[11px] text-[var(--muted)]">{r.item_code} · {r.warehouse}</div></div> },
       { key: "voucher_type", label: "Voucher", render: (r: any) => <Badge className="capitalize">{String(r.voucher_type).replace(/_/g, " ")} #{r.voucher_id}</Badge> },
@@ -198,5 +235,6 @@ function SLETable() {
       { key: "qty_after", label: <div className="text-right">Balance</div>, render: (r: any) => <div className="text-right font-semibold">{fmt.num(r.qty_after)}</div> },
       { key: "valuation_rate", label: <div className="text-right">Avg. Rate</div>, render: (r: any) => <div className="text-right text-[var(--muted)]">{fmt.num(r.valuation_rate)}</div> },
     ]} rows={rows} searchKeys={["item_name", "item_code", "voucher_type"]} />
+    </div>
   );
 }

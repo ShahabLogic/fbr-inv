@@ -29,7 +29,8 @@ const NAV = [
     { href: "/fbr", label: "FBR Center", icon: Factory },
   ]},
   { group: "Finance", items: [
-    { href: "/accounting", label: "Ledger & Accounts", icon: Landmark },
+    { href: "/ledger", label: "Party Ledger", icon: BookOpen },
+    { href: "/accounting", label: "GL & Accounts", icon: Landmark },
     { href: "/reports", label: "Reports", icon: FileBarChart2 },
   ]},
   { group: "System", items: [
@@ -43,8 +44,10 @@ const NAV = [
 
 export function Sidebar({ mobileOpen, setMobileOpen }: { mobileOpen: boolean; setMobileOpen: (v: boolean) => void }) {
   const pathname = usePathname();
-  const { company } = useApp();
+  const { company, me } = useApp();
   const [collapsed, setCollapsed] = useState(false);
+  const isSuper = !!me?.user?.is_superuser;
+  const nav = isSuper ? [...NAV, { group: "Hosting Admin", items: [{ href: "/admin", label: "Admin Panel", icon: Building2 }] }] : NAV;
 
   return (
     <>
@@ -65,7 +68,7 @@ export function Sidebar({ mobileOpen, setMobileOpen }: { mobileOpen: boolean; se
         </div>
 
         <nav className="flex-1 overflow-y-auto px-2.5 py-3 space-y-4">
-          {NAV.map((g) => (
+          {nav.map((g) => (
             <div key={g.group}>
               {!collapsed ? <div className="px-2.5 mb-1.5 text-[10px] uppercase tracking-widest font-bold text-[var(--muted)]">{g.group}</div> : null}
               <div className="space-y-0.5">

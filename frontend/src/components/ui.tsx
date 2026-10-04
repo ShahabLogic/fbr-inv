@@ -45,9 +45,9 @@ export function Select({ children, ...props }: React.SelectHTMLAttributes<HTMLSe
   return <select {...props} className={`input appearance-none ${props.className || ""}`}>{children}</select>;
 }
 
-export function Switch({ checked, onChange, label }: { checked: boolean; onChange: (v: boolean) => void; label?: string }) {
+export function Switch({ checked, onChange, label, disabled, className = "" }: { checked: boolean; onChange: (v: boolean) => void; label?: string; disabled?: boolean; className?: string }) {
   return (
-    <button type="button" onClick={() => onChange(!checked)} className="inline-flex items-center gap-2.5">
+    <button type="button" disabled={disabled} onClick={() => onChange(!checked)} className={`inline-flex items-center gap-2.5 ${disabled ? 'opacity-50 cursor-not-allowed' : ''} ${className}`}>
       <span className={`relative w-11 h-6 rounded-full transition-all duration-200 ${checked ? "grad-primary" : "bg-[var(--border)]"}`}>
         <span className={`absolute top-[3px] w-[18px] h-[18px] rounded-full bg-white shadow transition-all duration-200 ${checked ? "left-[23px]" : "left-[3px]"}`} />
       </span>
@@ -56,8 +56,10 @@ export function Switch({ checked, onChange, label }: { checked: boolean; onChang
   );
 }
 
-export function Badge({ children, color }: { children: React.ReactNode; color?: string }) {
-  return <span className={`badge ${color || "text-[var(--muted)] border-[var(--border)] bg-[var(--bg-soft)]"}`}>{children}</span>;
+export function Badge({ children, color, className = "", variant }: { children: React.ReactNode; color?: string; className?: string; variant?: "ok" | "warn" | "danger" | "info" | string }) {
+  const map: Record<string, string> = { ok: "text-[var(--ok)]", warn: "text-[var(--warn)]", danger: "text-[var(--danger)]", info: "text-[var(--accent)]" };
+  const vColor = variant ? map[variant] || color : color;
+  return <span className={`badge ${vColor || "text-[var(--muted)] border-[var(--border)] bg-[var(--bg-soft)]"} ${className}`}>{children}</span>;
 }
 
 export function Stat({ label, value, sub, icon, accent = false }: { label: string; value: React.ReactNode; sub?: string; icon?: React.ReactNode; accent?: boolean }) {
@@ -123,10 +125,10 @@ export function Tabs({ tabs, active, onChange }: { tabs: string[]; active: strin
   );
 }
 
-export function Banner({ kind = "info", children }: { kind?: "info" | "ok" | "warn" | "danger"; children: React.ReactNode }) {
+export function Banner({ kind = "info", children, className = "" }: { kind?: "info" | "ok" | "warn" | "danger"; children: React.ReactNode; className?: string }) {
   const map = { info: "var(--accent)", ok: "var(--ok)", warn: "var(--warn)", danger: "var(--danger)" }[kind];
   return (
-    <div className="rounded-[10px] px-4 py-3 text-sm border mb-4"
+    <div className={`rounded-[10px] px-4 py-3 text-sm border mb-4 ${className}`}
       style={{ color: map, borderColor: `color-mix(in srgb, ${map} 40%, transparent)`, background: `color-mix(in srgb, ${map} 10%, transparent)` }}>
       {children}
     </div>

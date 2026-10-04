@@ -1,6 +1,7 @@
 "use client";
 import { useEffect, useState } from "react";
-import { Plus } from "lucide-react";
+import Link from "next/link";
+import { BookOpen, Plus } from "lucide-react";
 import { api, fmt } from "@/lib/api";
 import { useApp } from "@/components/AppContext";
 import { Btn, Field, Input, Modal, Select, Spinner, Switch } from "@/components/ui";
@@ -59,6 +60,11 @@ export default function CustomersPage() {
         { key: "tax_payer_type_name", label: "Payer Type" },
         { key: "buyer_province_name", label: "Province" },
         { key: "address", label: "Address", render: (r) => <span className="text-[12.5px] text-[var(--muted)]">{r.address || "—"}</span> },
+        { key: "id", label: <div className="text-right">Ledger</div>, render: (r) => (
+          <div className="text-right" onClick={(e) => e.stopPropagation()}>
+            <Link href={`/ledger?party=customer:${r.id}`}><Btn variant="ghost" size="sm" title="Party ledger"><BookOpen size={14} /></Btn></Link>
+          </div>
+        ) },
       ]} rows={rows} onRow={startEdit} searchKeys={["name", "tax_id", "phone"]} exportUrl="/export/customers/" />
 
       <Modal open={open} onClose={() => setOpen(false)} title={editing ? "Edit Customer" : "New Customer"} wide>

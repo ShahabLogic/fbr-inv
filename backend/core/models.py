@@ -31,6 +31,7 @@ class Company(models.Model):
     logo_text = models.CharField(max_length=20, blank=True, help_text="Short badge text for UI")
     bank_details = models.TextField(blank=True, help_text="Optional bank-account block shown on invoice print when enabled")
     letterhead_text = models.CharField(max_length=240, blank=True, help_text="Optional one-line letterhead strap (address/tagline) for invoice print")
+    plain_invoice_default = models.BooleanField(default=False, help_text="Company uses the app as plain invoicing (no sales tax, no FBR) by default")
     next_invoice_number = models.PositiveIntegerField(default=1)
     invoice_prefix = models.CharField(max_length=20, default="INV")
     next_purchase_number = models.PositiveIntegerField(default=1)
@@ -354,9 +355,11 @@ class Invoice(models.Model):
         ("cancelled", "Cancelled"),
     ]
     KIND = [("sale", "Sale Invoice"), ("return", "Credit Note / Return")]
+    TAX_MODES = [("standard", "Tax invoice (FBR)"), ("plain", "Plain invoice — no sales tax, no FBR")]
     company = models.ForeignKey(Company, on_delete=models.CASCADE, related_name="invoices")
     name = models.CharField(max_length=30, blank=True)
     kind = models.CharField(max_length=10, choices=KIND, default="sale")
+    tax_mode = models.CharField(max_length=10, choices=TAX_MODES, default="standard")
     customer = models.ForeignKey(Customer, on_delete=models.PROTECT, related_name="invoices")
     posting_date = models.DateField()
     due_date = models.DateField(null=True, blank=True)
@@ -421,10 +424,25 @@ class Invoice(models.Model):
         n.save(update_fields=["next_invoice_number"])
 
     def ensure_public_token(self):
-        if not self.public_token:
+        # Regenerate tokens that are blank or were never signed with our salt
+        # (e.g. legacy random strings) — unsigned tokens 404 on the public page.
+        valid = False
+        if self.public_token:
+            try:
+                from django.core.signing import loads as _loads
+                data = _loads(self.public_token, salt="inv-public")
+                valid = isinstance(data, dict) and data.get("i") == self.pk and data.get("c") == self.company_id
+            except Exception:
+                valid = False
+        if not valid:
             self.public_token = dumps(
                 {"c": self.company_id, "i": self.pk}, salt="inv-public"
             )[:100]
+            if self.pk:
+                try:
+                    type(self).objects.filter(pk=self.pk).update(public_token=self.public_token)
+                except Exception:
+                    pass
         return self.public_token
 
     def __str__(self):
@@ -434,6 +452,9 @@ class Invoice(models.Model):
 class InvoiceItem(models.Model):
     invoice = models.ForeignKey(Invoice, on_delete=models.CASCADE, related_name="items")
     item = models.ForeignKey(Item, on_delete=models.PROTECT)
+    custom_tax_label = models.CharField(max_length=80, blank=True)
+    custom_tax_rate = models.FloatField(default=0.0)
+    custom_tax = models.DecimalField(max_digits=16, decimal_places=2, default=0)
     description = models.CharField(max_length=200, blank=True)
     qty = models.DecimalField(max_digits=14, decimal_places=3, default=1)
     rate = models.DecimalField(max_digits=14, decimal_places=2, default=0)

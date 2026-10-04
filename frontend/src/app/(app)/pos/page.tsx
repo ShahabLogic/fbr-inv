@@ -1,22 +1,28 @@
 "use client";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
-import { Banknote, CheckCircle2, DoorClosed, DoorOpen, ListChecks, Minus, Pencil, Plus, Receipt, RefreshCw, Search, Send, ShoppingCart, Trash2 } from "lucide-react";
+import { Banknote, CheckCircle2, DoorClosed, DoorOpen, ListChecks, Minus, Pencil, Plus, Receipt, RefreshCw, Search, Send, ShoppingCart, SlidersHorizontal, Trash2, User } from "lucide-react";
 import { api, fmt } from "@/lib/api";
 import { useApp } from "@/components/AppContext";
 import { Badge, Btn, Card, Empty, Field, Input, Modal, Select, Spinner } from "@/components/ui";
+import { Combobox } from "@/components/Combobox";
 import type { Item } from "@/lib/types";
 
 type Cart = { item: Item; qty: number }[];
+type TaxAdj = { open: boolean; st: string; ft: string; et: string; fed: string; customLabel: string; customRate: string; plain: boolean };
+const blankAdj: TaxAdj = { open: false, st: "", ft: "", et: "", fed: "", customLabel: "", customRate: "", plain: false };
 
-function line(item: Item, qty: number) {
+function line(item: Item, qty: number, adj?: TaxAdj) {
   const net = qty * Number(item.sale_price);
   const base = item.basis === "retail_price" ? qty * Number(item.retail_price || item.sale_price)
     : item.basis === "fixed_notified" ? Number(item.retail_price || net) : net;
-  const st = base * (item.st_rate || 0) / 100;
-  const ft = base * (item.ft_rate || 0) / 100;
-  const et = base * (item.et_rate || 0) / 100;
-  return { net, base, tax: st + ft + et, gross: base + st + ft + et };
+  const r = (ov: string, dft: number) => (ov !== "" ? Number(ov) : dft);
+  let st = base * r(adj?.st ?? "", item.st_rate || 0) / 100;
+  let ft = base * r(adj?.ft ?? "", item.ft_rate || 0) / 100;
+  let et = base * r(adj?.et ?? "", item.et_rate || 0) / 100;
+  let custom = base * r(adj?.customRate ?? "", 0) / 100;
+  if (adj?.plain) { st = ft = et = custom = 0; }
+  return { net, base, tax: st + ft + et, custom, gross: base + st + ft + et + custom };
 }
 
 export default function POSPage() {
@@ -40,6 +46,9 @@ export default function POSPage() {
   const [orders, setOrders] = useState<any[]>([]);
   const [corrId, setCorrId] = useState<number | null>(null);
   const [corrNtn, setCorrNtn] = useState("");
+  const [customers, setCustomers] = useState<any[]>([]);
+  const [custId, setCustId] = useState<string>("");
+  const [adj, setAdj] = useState<TaxAdj>(blankAdj);
 
   const loadOrders = async () => {
     try { const all = await api.get("/invoices/?is_pos=1"); setOrders((all || []).slice().reverse().slice(0, 40)); } catch { setOrders([]); }
@@ -63,7 +72,8 @@ export default function POSPage() {
     if (!s) setOpenModal(true);
   }).catch(() => {});
   const load = () => api.get("/items/?active=true").then(setItems).catch(() => setItems([]));
-  useEffect(() => { if (company) { setItems(null); setSession(null); load(); loadSession(); } }, [company]);
+  const loadCustomers = () => api.get("/customers/").then((d) => setCustomers(d.results || d || [])).catch(() => setCustomers([]));
+  useEffect(() => { if (company) { setItems(null); setSession(null); load(); loadSession(); loadCustomers(); } }, [company]);
 
   const openSession = async () => {
     setBusy(true);
@@ -85,7 +95,7 @@ export default function POSPage() {
 
   const visible = useMemo(() => (items || []).filter((i) => !q || i.name.toLowerCase().includes(q.toLowerCase()) || i.code.toLowerCase().includes(q.toLowerCase()) || (i.barcode || "").includes(q)), [items, q]);
 
-  const totals = useMemo(() => cart.reduce((a, c) => { const l = line(c.item, c.qty); return { net: a.net + l.net, tax: a.tax + l.tax, grand: a.grand + l.gross }; }, { net: 0, tax: 0, grand: 0 }), [cart]);
+  const totals = useMemo(() => cart.reduce((a, c) => { const l = line(c.item, c.qty, adj); return { net: a.net + l.net, tax: a.tax + l.tax, custom: a.custom + l.custom, grand: a.grand + l.gross }; }, { net: 0, tax: 0, custom: 0, grand: 0 }), [cart, adj]);
 
   const add = (item: Item) => {
     setCart((c) => {
@@ -101,9 +111,17 @@ export default function POSPage() {
   const checkout = async () => {
     if (!cart.length) return;
     setBusy(true);
+    const ov = (ovKey: string, dft: number) => (adj[ovKey as keyof TaxAdj] !== "" ? String(adj[ovKey as keyof TaxAdj]) : String(dft));
     try {
       const r = await api.post("/pos/checkout/", {
-        items: cart.map((c) => ({ item: c.item.id, qty: c.qty })), mode,
+        items: cart.map((c) => ({
+          item: c.item.id, qty: c.qty,
+          sales_tax_rate: ov("st", c.item.st_rate || 0), further_tax_rate: ov("ft", c.item.ft_rate || 0),
+          extra_tax_rate: ov("et", c.item.et_rate || 0), fed_rate: ov("fed", (c.item as any).fed_rate || 0),
+          ...(adj.customLabel && adj.customRate !== "" ? { custom_tax_label: adj.customLabel, custom_tax_rate: adj.customRate } : {}),
+        })), mode,
+        ...(custId ? { customer: Number(custId) } : {}),
+        ...(adj.plain ? { tax_mode: "plain" } : {}),
         amount: String(Number(tendered) >= totals.grand ? tendersTotal(tendered, totals.grand) : totals.grand.toFixed(2)),
       });
       setDone(r);
@@ -204,8 +222,48 @@ export default function POSPage() {
         </div>
 
         <div className="border-t border-[var(--border)] p-4 space-y-2 text-sm bg-[var(--bg-soft)]">
+          {/* customer + tax controls */}
+          <div className="flex items-center gap-2">
+            <User size={14} className="text-[var(--primary)]" />
+            <div className="flex-1"><Combobox
+              value={custId || null}
+              onChange={(v) => setCustId(v == null ? "" : String(v))}
+              options={[{ id: "", label: "Walk-in Customer", hint: "no account" }, ...(customers || []).map((c: any) => ({ id: c.id, label: c.name, hint: c.tax_id || undefined }))]}
+              placeholder="Walk-in Customer" allowClear /></div>
+            <button onClick={() => setAdj({ ...adj, open: !adj.open })}
+              className={`inline-flex items-center gap-1.5 text-[11.5px] font-bold px-2.5 py-2 rounded-[8px] border transition-colors ${adj.open || adj.plain || adj.customRate !== "" || adj.st !== "" || adj.ft !== "" || adj.et !== "" || adj.fed !== "" ? "border-[var(--primary)] text-[var(--primary)] bg-[var(--primary)]/10" : "border-[var(--border)] text-[var(--muted)] hover:border-[var(--primary)]/50"}`}>
+              <SlidersHorizontal size={13} /> Taxes
+            </button>
+          </div>
+          {adj.open ? (
+            <div className="rounded-[10px] border border-[var(--border)] bg-[var(--card)] p-2.5 space-y-2">
+              <label className={`flex items-center gap-2 text-[12px] font-semibold cursor-pointer ${adj.plain ? "text-[var(--warn)]" : "text-[var(--muted)]"}`}>
+                <input type="checkbox" checked={adj.plain} onChange={(e) => setAdj({ ...adj, plain: e.target.checked })} />
+                Plain sale — no sales tax, not sent to FBR (tax-exempt service / unregistered)
+              </label>
+              {!adj.plain ? (
+                <>
+                  <div className="grid grid-cols-4 gap-1.5">
+                    {([["st", "ST %"], ["ft", "Further %"], ["et", "Extra %"], ["fed", "FED %"]] as const).map(([k, l]) => (
+                      <Field key={k} label={l}><Input type="number" step="any" placeholder="auto" value={adj[k as keyof TaxAdj] as string} onChange={(e) => setAdj({ ...adj, [k]: e.target.value })} /></Field>
+                    ))}
+                  </div>
+                  <div className="grid grid-cols-[1fr_88px] gap-1.5">
+                    <Field label="Custom tax label"><Input placeholder="e.g. Municipal Service Tax" value={adj.customLabel} onChange={(e) => setAdj({ ...adj, customLabel: e.target.value })} /></Field>
+                    <Field label="Rate %"><Input type="number" step="any" value={adj.customRate} onChange={(e) => setAdj({ ...adj, customRate: e.target.value })} /></Field>
+                  </div>
+                  <div className="flex justify-between">
+                    <button className="text-[11px] font-bold text-[var(--muted)] hover:text-[var(--text)]" onClick={() => setAdj(blankAdj)}>Reset taxes</button>
+                    <span className="text-[10.5px] text-[var(--muted)]">blank = item profile defaults · applies to every line</span>
+                  </div>
+                </>
+              ) : null}
+            </div>
+          ) : null}
           <div className="flex justify-between"><span className="text-[var(--muted)]">Net</span><span className="font-semibold">{fmt.money(totals.net)}</span></div>
           <div className="flex justify-between"><span className="text-[var(--muted)]">Sales/Further/Extra tax</span><span className="font-semibold">{fmt.money(totals.tax)}</span></div>
+          {totals.custom > 0 ? <div className="flex justify-between"><span className="text-[var(--muted)]">{adj.customLabel || "Custom Tax"}</span><span className="font-semibold">{fmt.money(totals.custom)}</span></div> : null}
+          {adj.plain && totals.net + totals.tax + totals.custom !== 0 ? <div className="text-[11px] font-bold text-[var(--warn)]">Taxes suppressed — plain invoice</div> : null}
           <div className="flex justify-between text-[19px] font-extrabold pt-1.5 border-t border-[var(--border)]"><span>Total</span><span className="text-grad">{fmt.money(totals.grand)}</span></div>
 
           <div className="grid grid-cols-2 gap-2 pt-2">

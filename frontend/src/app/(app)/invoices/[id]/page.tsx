@@ -55,7 +55,8 @@ export default function InvoiceDetailPage({ params }: { params: Promise<{ id: st
   const copy = (t: string) => { navigator.clipboard?.writeText(t); toast("Copied to clipboard"); };
 
   if (!inv) return <Spinner label="Loading invoice…" />;
-  const canFbr = inv.status === "submitted" || inv.status === "paid";
+  const isPlain = inv.tax_mode === "plain";
+  const canFbr = !isPlain && (inv.status === "submitted" || inv.status === "paid");
   const outstanding = Number(inv.outstanding);
 
   return (
@@ -108,7 +109,9 @@ export default function InvoiceDetailPage({ params }: { params: Promise<{ id: st
           </div>
         </Card>
       ) : null}
-      {inv.fbr_error ? (
+      {isPlain ? (
+        <Banner kind="info">Plain invoice — without sales tax · no FBR scenario/type · this document is not sent to FBR.</Banner>
+      ) : inv.fbr_error ? (
         <Banner kind="danger" >
           <div className="flex items-center justify-between gap-3 flex-wrap">
             <span><b>FBR Error:</b> {inv.fbr_error.slice(0, 220)}</span>
@@ -138,6 +141,7 @@ export default function InvoiceDetailPage({ params }: { params: Promise<{ id: st
             <div className="text-[24px] font-extrabold tracking-tight print:text-black">{inv.kind === "return" ? "CREDIT NOTE" : "SALES INVOICE"}</div>
             <div className="font-bold text-[15px] mt-0.5 print:text-black">{inv.name || `Draft #${inv.id}`}</div>
             <Badge color={statusColor[inv.status]}>{STATUS_LABEL[inv.status]}</Badge>
+            {isPlain ? <div className="text-[11px] font-bold tracking-wider print:text-black mt-0.5">— WITHOUT SALES TAX —</div> : null}
             {inv.fbr_invoice_number ? <div className="text-[12px] mt-1 font-bold text-[var(--ok)] print:text-black">FBR DI# {inv.fbr_invoice_number}</div> : null}
             {printMode === "schedule3" ? <div className="text-[11px] font-bold mt-0.5 tracking-wider print:text-black">— THIRD SCHEDULE (MRP / RETAIL PRICE) —</div> : null}
           </div>
@@ -187,18 +191,18 @@ export default function InvoiceDetailPage({ params }: { params: Promise<{ id: st
         ) : (
         <table className="w-full tbl text-[13px] mt-6 print:text-black">
           <thead>
-            <tr><th>Item</th><th>HS</th><th className="!text-right">Qty</th><th className="!text-right">Rate</th><th className="!text-right">Net</th><th className="!text-right">ST</th><th className="!text-right">Other Tax</th><th className="!text-right">Gross</th></tr>
+            <tr><th>Item</th><th>HS</th><th className="!text-right">Qty</th><th className="!text-right">Rate</th><th className="!text-right">Net</th>{!isPlain ? <><th className="!text-right">ST</th><th className="!text-right">Other Tax</th></> : null}<th className="!text-right">Gross</th></tr>
           </thead>
           <tbody>
             {inv.items.map((l) => (
               <tr key={l.id}>
                 <td><div className="font-semibold">{l.item_name}</div><div className="text-[10px] text-[var(--muted)]">{l.item_code}{l.description ? ` · ${l.description}` : ""}</div>{(l as any).sale_type_name || (l as any).tax_profile_name ? <div className="text-[9.5px] font-bold text-[var(--accent)] mt-0.5">{[(l as any).sale_type_name, (l as any).tax_profile_name].filter(Boolean).join(" · ")}</div> : null}</td>
-                <td className="text-[12px]">{l.hs_code ? "" : ""/* name via backend */}{(l as any).hs_code ? `#${l.hs_code}` : "-"}</td>
+                <td className="text-[12px]">{(l as any).hs_code_name || ((l as any).hs_code ? `#${l.hs_code}` : "-")}</td>
                 <td className="!text-right">{fmt.num(l.qty)}</td>
                 <td className="!text-right">{fmt.num(l.rate)}</td>
                 <td className="!text-right">{fmt.num(l.net_amount)}</td>
-                <td className="!text-right">{fmt.num(l.sales_tax)}</td>
-                <td className="!text-right">{fmt.num(Number(l.further_tax) + Number(l.extra_tax))}</td>
+                {!isPlain ? <><td className="!text-right">{fmt.num(l.sales_tax)}</td>
+                <td className="!text-right">{fmt.num(Number(l.further_tax) + Number(l.extra_tax) + Number((l as any).custom_tax || 0))}</td></> : null}
                 <td className="!text-right font-bold">{fmt.num(l.gross_amount)}</td>
               </tr>
             ))}
@@ -212,7 +216,8 @@ export default function InvoiceDetailPage({ params }: { params: Promise<{ id: st
         <div className="grid sm:grid-cols-2 gap-6 mt-6">
           <div className="text-[12px]">
             <div className="text-[11px] uppercase tracking-wider font-bold text-[var(--muted)] mb-2">Tax Breakdown</div>
-            {(inv.tax_breakdown || []).filter((b) => b.amount).map((b) => (
+            {isPlain ? <div className="text-[var(--muted)] print:text-black">Without sales tax</div> :
+              (inv.tax_breakdown || []).filter((b) => b.amount).map((b) => (
               <div key={b.label} className="flex justify-between py-1 border-b border-[var(--border)] print:text-black">
                 <span>{b.label}</span><span className="font-semibold">{fmt.money(b.amount)}</span>
               </div>
@@ -222,7 +227,7 @@ export default function InvoiceDetailPage({ params }: { params: Promise<{ id: st
           <div className="text-sm space-y-1.5 print:text-black">
             <Row label="Net Total" value={fmt.money(inv.net_total)} />
             {Number(inv.discount_amount) ? <Row label="Discount" value={`- ${fmt.money(inv.discount_amount)}`} /> : null}
-            <Row label="Total Tax" value={fmt.money(inv.total_tax)} />
+            {!isPlain ? <Row label="Total Tax" value={fmt.money(inv.total_tax)} /> : null}
             <div className="flex justify-between text-[17px] font-extrabold pt-2 border-t border-[var(--border)]"><span>Grand Total</span><span>{fmt.money(inv.grand_total)}</span></div>
             <Row label="Paid" value={fmt.money(inv.paid_amount)} />
             <div className={`flex justify-between font-bold ${outstanding > 0 ? "text-[var(--warn)]" : "text-[var(--ok)]"} print:!text-black`}><span>Balance Due</span><span>{fmt.money(inv.outstanding)}</span></div>

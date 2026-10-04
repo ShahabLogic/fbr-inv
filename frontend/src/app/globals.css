@@ -68,6 +68,13 @@ body {
 @media print {
   body * { visibility: hidden !important; }
   .print-area, .print-area * { visibility: visible !important; }
-  .print-area { position: absolute; inset: 0; background: #fff !important; color: #000 !important; }
+  .print-area { background: #fff !important; color: #000 !important; }
+  .card.print-area, section.print-area { position: absolute; inset: 0; }
+  /* label mode: barcode sticker wins over the invoice doc */
+  body.print-label .card.print-area:not(.print-label-target) { display: none !important; }
+  body.print-label .print-label-target { position: absolute; inset: 0; }
+  /* batch mode: stacked pages, each page breaks after */
+  body.print-batch .batch-bar { display: none !important; }
+  body.print-batch .batch-page { position: static !important; page-break-after: always; border: none !important; box-shadow: none !important; }
   .no-print { display: none !important; }
 }

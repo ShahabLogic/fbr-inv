@@ -11,7 +11,8 @@ from django.db import transaction
 from django.db.models import Count, F, Sum
 from django.http import HttpResponse
 from django.utils import timezone
-from rest_framework import serializers, status, viewsets
+from django.shortcuts import get_object_or_404
+from rest_framework import permissions, serializers, status, viewsets
 from rest_framework.decorators import action, api_view, permission_classes
 from rest_framework.permissions import AllowAny
 from rest_framework.response import Response
@@ -105,17 +106,33 @@ class MeView(APIView):
         return Response(
             {
                 "user": UserSerializer(u).data,
-                "companies": [
-                    {
-                        "id": m.company.id, "name": m.company.name, "abbr": m.company.abbr,
-                        "currency": m.company.currency, "logo_text": m.company.logo_text,
-                        "business_name": m.company.business_name, "ntn_cnic": m.company.ntn_cnic,
-                        "address": m.company.address, "phone": m.company.phone,
-                        "bank_details": m.company.bank_details, "letterhead_text": m.company.letterhead_text,
-                        "role": m.role, "is_default": m.is_default,
-                    }
-                    for m in memberships
-                ],
+                "companies": (
+                    [
+                        {
+                            "id": co.id, "name": co.name, "abbr": co.abbr, "currency": co.currency,
+                            "logo_text": co.logo_text, "business_name": co.business_name,
+                            "ntn_cnic": co.ntn_cnic, "address": co.address, "phone": co.phone,
+                            "bank_details": co.bank_details, "letterhead_text": co.letterhead_text,
+                            "plain_invoice_default": co.plain_invoice_default,
+                            "role": ("owner" if memberships.filter(company=co).exists() or u.is_superuser else "staff"),
+                            "is_default": any(m.company_id == co.id and m.is_default for m in memberships),
+                        }
+                        for co in Company.objects.order_by("id")
+                    ]
+                    if u.is_superuser else
+                    [
+                        {
+                            "id": m.company.id, "name": m.company.name, "abbr": m.company.abbr,
+                            "currency": m.company.currency, "logo_text": m.company.logo_text,
+                            "business_name": m.company.business_name, "ntn_cnic": m.company.ntn_cnic,
+                            "address": m.company.address, "phone": m.company.phone,
+                            "bank_details": m.company.bank_details, "letterhead_text": m.company.letterhead_text,
+                            "plain_invoice_default": m.company.plain_invoice_default,
+                            "role": m.role, "is_default": m.is_default,
+                        }
+                        for m in memberships
+                    ]
+                ),
             }
         )
 
@@ -137,7 +154,12 @@ def signup(request):
         TenantUser.objects.create(user=user, company=company, role="owner", is_default=True)
         from .seeding import seed_company_defaults
         seed_company_defaults(company)
-    return Response({"ok": True, "user": username, "company": company.name})
+    from rest_framework_simplejwt.tokens import RefreshToken
+    refresh = RefreshToken.for_user(user)
+    return Response({
+        "ok": True, "user": username, "company": company.name,
+        "access": str(refresh.access_token), "refresh": str(refresh),
+    }, status=201)
 
 
 # ------------------------------------------------------------ tenants ---
@@ -247,6 +269,15 @@ class StockEntryViewSet(TenantViewSet):
     serializer_class = StockEntrySerializer
     queryset = StockEntry.objects.prefetch_related("items__item")
 
+    def get_queryset(self):
+        qs = super().get_queryset()
+        p = self.request.query_params
+        if p.get("entry_type"):
+            qs = qs.filter(entry_type=p["entry_type"])
+        if p.get("search"):
+            qs = qs.filter(remarks__icontains=p["search"]) | qs.filter(items__item__name__icontains=p["search"])
+        return _apply_doc_filters(qs, p).distinct()
+
     @action(detail=True, methods=["post"])
     def post_stock(self, request, pk=None):
         entry = self.get_object()
@@ -297,7 +328,10 @@ class InvoiceViewSet(TenantViewSet):
             qs = qs.filter(name__icontains=p["search"]) | qs.filter(customer__name__icontains=p["search"])
         if p.get("is_pos") in ("0", "1"):
             qs = qs.filter(is_pos=p["is_pos"] == "1")
-        return qs
+        if p.get("customer"):
+            qs = qs.filter(customer_id=p["customer"])
+        qs = _apply_doc_filters(qs, p)
+        return _apply_due_filter(qs, p)
 
     def destroy(self, request, *args, **kwargs):
         inv = self.get_object()
@@ -367,6 +401,8 @@ class InvoiceViewSet(TenantViewSet):
     @action(detail=True, methods=["post"])
     def send_to_fbr(self, request, pk=None):
         inv = self.get_object()
+        if inv.tax_mode == "plain":
+            return Response({"ok": False, "error": "Plain invoice (no sales tax) is not an FBR document — send is disabled."}, status=400)
         try:
             ok, data = fbr_service.send_invoice_to_fbr(inv)
         except fbr_service.FBRValidationError as e:
@@ -479,6 +515,17 @@ class PaymentViewSet(TenantViewSet):
     serializer_class = PaymentSerializer
     queryset = Payment.objects.select_related("invoice__customer")
 
+    def get_queryset(self):
+        qs = super().get_queryset()
+        p = self.request.query_params
+        if p.get("invoice"):
+            qs = qs.filter(invoice_id=p["invoice"])
+        if p.get("mode"):
+            qs = qs.filter(mode=p["mode"])
+        if p.get("customer"):
+            qs = qs.filter(invoice__customer_id=p["customer"])
+        return _apply_doc_filters(qs, p)
+
     @transaction.atomic
     def perform_create(self, serializer):
         company = self.get_active_company()
@@ -511,17 +558,23 @@ class POSCheckout(APIView):
             company=company, customer=customer, is_pos=True, session=session,
             posting_date=timezone.localdate(), due_date=timezone.localdate(),
             created_by=request.user,
+            tax_mode=data.get("tax_mode") or ("plain" if company.plain_invoice_default else "standard"),
         )
         inv.save()
         from .serializers import InvoiceItemSerializer
         from .models import InvoiceItem, Item
+        ov_keys = ("sales_tax_rate", "further_tax_rate", "extra_tax_rate", "fed_rate",
+                   "custom_tax_label", "custom_tax_rate")
         for row in data.get("items", []):
             item = Item.objects.get(company=company, pk=row["item"])
             line = InvoiceItem(
                 invoice=inv, item=item, qty=row.get("qty", 1),
                 rate=row.get("rate", item.sale_price), retail_price=item.retail_price or 0,
             )
-            _compute_line(line)
+            ov = {k: row[k] for k in ov_keys if row.get(k) not in (None, "")}
+            if ov.get("custom_tax_rate") and not ov.get("custom_tax_label"):
+                ov["custom_tax_label"] = "Custom Tax"
+            _compute_line(line, overrides=ov)
             line.save()
         from .serializers import _recalc
         _recalc(inv)
@@ -631,6 +684,9 @@ class GLEntryViewSet(TenantViewSet):
             qs = qs.filter(posting_date__lte=p["to"])
         if p.get("voucher"):
             qs = qs.filter(voucher_type=p["voucher"])
+        if p.get("party"):
+            qs = qs.filter(party__icontains=p["party"])
+        qs = _apply_doc_filters(qs, p)
         return qs
 
 
@@ -663,13 +719,17 @@ class IntegrationViewSet(TenantViewSet):
 @api_view(["GET"])
 def stock_ledger(request):
     co = _active_company(request)
-    warehouse = request.query_params.get("warehouse")
-    item_id = request.query_params.get("item")
+    p = request.query_params
+    warehouse = p.get("warehouse")
+    item_id = p.get("item")
     q = StockLedgerEntry.objects.filter(company=co).select_related("item", "warehouse")
     if warehouse:
         q = q.filter(warehouse_id=warehouse)
     if item_id:
         q = q.filter(item_id=item_id)
+    if p.get("voucher_type"):
+        q = q.filter(voucher_type__icontains=p["voucher_type"])
+    q = _apply_doc_filters(q, p)
     from django.db.models import Window
     q = q.annotate(balance=Window(
         expression=Sum("qty_change"),
@@ -751,6 +811,7 @@ def report_sales(request):
         qs = qs.filter(posting_date__gte=p["from"])
     if p.get("to"):
         qs = qs.filter(posting_date__lte=p["to"])
+    qs = _apply_due_filter(qs, p)
     rows = qs.values("posting_date", "name", "customer__name", "kind", "fbr_invoice_number").annotate(
         net=Sum("net_total"), tax=Sum("total_tax"), total=Sum("grand_total"))
     return Response({"rows": list(rows), "totals": qs.aggregate(net=Sum("net_total"), tax=Sum("total_tax"), total=Sum("grand_total"))})
@@ -941,9 +1002,20 @@ def export_csv(request, what):
     resp["Content-Disposition"] = f'attachment; filename="{what}-{timezone.localdate()}.csv"'
     w = csv.writer(resp)
     if what == "invoices":
-        w.writerow(["Invoice", "Date", "Customer", "Status", "Net", "Tax", "Grand Total", "Paid", "FBR No"])
-        for i in Invoice.objects.filter(company=comp).exclude(status="cancelled"):
-            w.writerow([i.name, i.posting_date, i.customer.name if i.customer else "", i.status, i.net_total, i.total_tax, i.grand_total, i.paid_amount, i.fbr_invoice_number])
+        w.writerow(["Invoice", "Date", "Due", "Customer", "Kind", "Tax Mode", "Status", "Net", "Tax", "Grand Total", "Paid", "Outstanding", "FBR No"])
+        qs = Invoice.objects.filter(company=comp).exclude(status="cancelled")
+        p = request.query_params
+        if p.get("ids"):
+            qs = qs.filter(pk__in=[int(x) for x in str(p["ids"]).split(",") if x.strip().isdigit()])
+        if p.get("status"):
+            qs = qs.filter(status=p["status"])
+        if p.get("customer"):
+            qs = qs.filter(customer_id=p["customer"])
+        qs = _apply_due_filter(_apply_doc_filters(qs, p), p)
+        for i in qs.order_by("-posting_date", "-id"):
+            w.writerow([i.name, i.posting_date, i.due_date, i.customer.name if i.customer else "", i.kind,
+                        i.tax_mode, i.status, i.net_total, i.total_tax, i.grand_total, i.paid_amount,
+                        i.grand_total - (i.paid_amount or 0), i.fbr_invoice_number])
     elif what == "suppliers":
         w.writerow(["Supplier", "Contact", "Phone", "Email", "NTN", "AP Balance", "Active"])
         for s in Supplier.objects.filter(company=comp):
@@ -980,6 +1052,253 @@ def export_csv(request, what):
 
 
 # ------------------------------------------------------------- helpers ----
+
+
+def _apply_doc_filters(qs, p, date_field="posting_date"):
+    """Comprehensive date filters shared by list endpoints:
+    period=today|week|month|quarter|year · date=YYYY-MM-DD · month=YYYY-MM ·
+    year=YYYY · from=&to= (legacy date_from/date_to also honoured)."""
+    from datetime import timedelta
+    today = timezone.localdate()
+    start = end = None
+    period = (p.get("period") or "").lower()
+    if period == "today":
+        start = end = today
+    elif period == "week":
+        start, end = today - timedelta(days=6), today
+    elif period == "month":
+        start, end = today.replace(day=1), today
+    elif period == "quarter":
+        qm = ((today.month - 1) // 3) * 3 + 1
+        start, end = today.replace(month=qm, day=1), today
+    elif period == "year":
+        start, end = today.replace(month=1, day=1), today
+    if p.get("date"):
+        qs = qs.filter(**{date_field: p["date"]})
+    if p.get("month") and "-" in p["month"]:
+        y, m = p["month"].split("-")[:2]
+        qs = qs.filter(**{f"{date_field}__year": int(y), f"{date_field}__month": int(m)})
+    if p.get("year"):
+        qs = qs.filter(**{f"{date_field}__year": int(p["year"])})
+    if start:
+        qs = qs.filter(**{f"{date_field}__gte": start, f"{date_field}__lte": end})
+    if p.get("from"):
+        qs = qs.filter(**{f"{date_field}__gte": p["from"]})
+    if p.get("to"):
+        qs = qs.filter(**{f"{date_field}__lte": p["to"]})
+    return qs
+
+
+def _apply_due_filter(qs, p):
+    """due=pending|paid|overdue — outstanding = grand_total - paid_amount."""
+    due = (p.get("due") or "").lower()
+    if due not in ("pending", "paid", "overdue"):
+        return qs
+    qs = qs.annotate(_out=F("grand_total") - F("paid_amount"))
+    if due == "paid":
+        return qs.filter(_out__lte=0, status__in=["submitted", "partly_paid", "paid"])
+    if due == "overdue":
+        return qs.filter(_out__gt=0, due_date__lt=timezone.localdate(), status__in=["submitted", "partly_paid", "paid"])
+    return qs.filter(_out__gt=0, status__in=["submitted", "partly_paid"])
+
+
+@api_view(["GET"])
+def party_ledger(request):
+    """Receivable/payable running ledger for one customer or supplier.
+    ?party=customer:<id>|supplier:<id> & period/date/month/year/from/to & due=pending|paid|overdue."""
+    comp = _active_company(request)
+    p = request.query_params
+    kind, _, pid = (p.get("party") or "").partition(":")
+    rows = []
+    opening = Decimal("0")
+    if kind == "customer":
+        party = get_object_or_404(Customer, pk=pid, company=comp)
+        opening += Decimal(party.opening_balance or 0)
+        if opening:
+            rows.append({"date": party.created_at.date().isoformat(), "type": "Opening", "ref": "OB",
+                         "debit": float(opening), "credit": 0.0, "doc_id": None, "doc_url": None,
+                         "due": None, "status": None, "outstanding": None})
+        invs = Invoice.objects.filter(company=comp, customer=party).exclude(status__in=["draft", "cancelled"])
+        invs = _apply_due_filter(_apply_doc_filters(invs, p), p)
+        for inv in invs:
+            amt = float(inv.grand_total or 0)
+            if inv.kind == "return":
+                rows.append({"date": inv.posting_date.isoformat(), "type": "Credit Note", "ref": inv.name, "debit": 0.0,
+                             "credit": amt, "doc_id": inv.id, "doc_url": f"/invoices/{inv.id}",
+                             "due": inv.due_date.isoformat() if inv.due_date else None, "status": inv.status,
+                             "outstanding": float(inv.grand_total or 0) - float(inv.paid_amount or 0)})
+            else:
+                rows.append({"date": inv.posting_date.isoformat(), "type": "Invoice", "ref": inv.name, "debit": amt,
+                             "credit": 0.0, "doc_id": inv.id, "doc_url": f"/invoices/{inv.id}",
+                             "due": inv.due_date.isoformat() if inv.due_date else None, "status": inv.status,
+                             "outstanding": float(inv.grand_total or 0) - float(inv.paid_amount or 0)})
+        pays = Payment.objects.filter(company=comp, invoice__customer=party)
+        pays = _apply_doc_filters(pays, p)
+        for pay in pays:
+            rows.append({"date": pay.posting_date.isoformat(), "type": "Payment", "ref": f"{pay.mode} — {pay.invoice.name}",
+                         "debit": 0.0, "credit": float(pay.amount or 0), "doc_id": pay.invoice_id,
+                         "doc_url": f"/invoices/{pay.invoice_id}", "due": None, "status": None, "outstanding": None})
+        title = party.name
+    elif kind == "supplier":
+        party = get_object_or_404(Supplier, pk=pid, company=comp)
+        opening += Decimal(party.opening_balance or 0)
+        if opening:
+            rows.append({"date": party.created_at.date().isoformat(), "type": "Opening", "ref": "OB",
+                         "debit": 0.0, "credit": float(opening), "doc_id": None, "doc_url": None,
+                         "due": None, "status": None, "outstanding": None})
+        purs = PurchaseInvoice.objects.filter(company=comp, supplier=party).exclude(status__in=["draft", "cancelled"])
+        purs = _apply_due_filter(_apply_doc_filters(purs, p), p)
+        for pur in purs:
+            rows.append({"date": pur.posting_date.isoformat(), "type": "Purchase", "ref": f"{pur.name} ({pur.supplier_invoice_no or '-'})",
+                         "debit": 0.0, "credit": float(pur.grand_total or 0), "doc_id": pur.id,
+                         "doc_url": f"/purchases/{pur.id}", "due": pur.due_date.isoformat() if pur.due_date else None,
+                         "status": pur.status, "outstanding": float(pur.grand_total or 0) - float(pur.paid_amount or 0)})
+        pays = PurchasePayment.objects.filter(company=comp, purchase__supplier=party)
+        pays = _apply_doc_filters(pays, p)
+        for pay in pays:
+            rows.append({"date": pay.posting_date.isoformat(), "type": "Payment", "ref": f"{pay.mode} — {pay.purchase.name}",
+                         "debit": float(pay.amount or 0), "credit": 0.0, "doc_id": pay.purchase_id,
+                         "doc_url": f"/purchases/{pay.purchase_id}", "due": None, "status": None, "outstanding": None})
+        title = party.name
+    else:
+        return Response({"detail": "party must be customer:<id> or supplier:<id>"}, status=400)
+    rows.sort(key=lambda r: (r["date"], r["ref"]))
+    bal = 0.0
+    for r in rows:
+        bal += r["debit"] - r["credit"]
+        r["balance"] = round(bal, 2)
+    opening_row = next((r for r in rows if r["type"] == "Opening"), None)
+    txrows = [r for r in rows if r["type"] != "Opening"]
+    outstanding = [r for r in txrows if r.get("outstanding")]
+    return Response({
+        "party": {"kind": kind, "id": party.id, "name": title},
+        "opening": {
+            "date": opening_row["date"] if opening_row else (p.get("from") or p.get("date") or "—"),
+            "ref": "Opening Balance / OB",
+            "balance": float(opening),
+        },
+        "period": {
+            "from": p.get("from") or p.get("date") or p.get("period") or "beginning",
+            "to": p.get("to") or "today",
+        },
+        "rows": txrows,
+        "total_debit": round(sum(r["debit"] for r in txrows), 2),
+        "total_credit": round(sum(r["credit"] for r in txrows), 2),
+        "closing_balance": round(bal, 2),
+        "receivables": round(sum(r["outstanding"] for r in outstanding), 2),
+    })
+
+
+class IsSuperUser(permissions.BasePermission):
+    def has_permission(self, request, view):
+        return bool(request.user and request.user.is_authenticated and request.user.is_superuser)
+
+
+@api_view(["GET", "POST"])
+@permission_classes([IsSuperUser])
+def admin_users(request):
+    """Superuser hosting admin: list every user across tenants (aggregate only),
+    or create a user (optionally assign to a workspace)."""
+    if request.method == "GET":
+        out = []
+        for u in User.objects.order_by("id").prefetch_related("memberships__company"):
+            out.append({
+                "id": u.id, "username": u.username, "email": u.email,
+                "is_active": u.is_active, "is_superuser": u.is_superuser,
+                "last_login": u.last_login.isoformat() if u.last_login else None,
+                "companies": [{"id": m.company_id, "name": m.company.name, "role": m.role,
+                               "is_default": m.is_default} for m in u.memberships.all()],
+            })
+        return Response({"users": out})
+    data = request.data
+    username = (data.get("username") or "").strip()
+    password = data.get("password") or ""
+    if not username or not password:
+        return Response({"detail": "username and password are required"}, status=400)
+    if User.objects.filter(username=username).exists():
+        return Response({"detail": "Username already exists"}, status=400)
+    with transaction.atomic():
+        u = User.objects.create_user(username=username, password=password, email=data.get("email") or "")
+        u.is_superuser = bool(data.get("is_superuser", False)) and request.user.is_superuser
+        u.is_active = data.get("is_active", True)
+        u.save()
+        if data.get("company_id"):
+            comp = get_object_or_404(Company, pk=data["company_id"])
+            TenantUser.objects.update_or_create(user=u, company=comp,
+                                                defaults={"role": data.get("role", "staff")})
+    return Response({"ok": True, "id": u.id, "username": u.username}, status=201)
+
+
+@api_view(["PATCH", "DELETE"])
+@permission_classes([IsSuperUser])
+def admin_user_detail(request, uid):
+    u = get_object_or_404(User, pk=uid)
+    if request.method == "DELETE":
+        if u.pk == request.user.pk:
+            return Response({"detail": "Cannot delete yourself"}, status=400)
+        u.delete()
+        return Response({"ok": True})
+    data = request.data
+    if "password" in data and data["password"]:
+        u.set_password(data["password"])
+    if "email" in data:
+        u.email = data["email"]
+    if "is_active" in data:
+        u.is_active = bool(data["is_active"])
+    if "is_superuser" in data:
+        u.is_superuser = bool(data["is_superuser"])
+    u.save()
+    return Response({"ok": True, "id": u.id, "username": u.username,
+                     "is_active": u.is_active, "is_superuser": u.is_superuser})
+
+
+@api_view(["GET"])
+@permission_classes([IsSuperUser])
+def admin_companies(request):
+    """Every workspace with aggregate stats only — no tenant row data (no leaks)."""
+    out = []
+    for c in Company.objects.order_by("id"):
+        members = TenantUser.objects.filter(company=c).select_related("user")
+        out.append({
+            "id": c.id, "name": c.name, "abbr": c.abbr, "created_at": c.created_at.isoformat(),
+            "plain_invoice_default": c.plain_invoice_default,
+            "users": [{"username": m.user.username, "role": m.role, "is_default": m.is_default} for m in members],
+            "counts": {
+                "invoices": Invoice.objects.filter(company=c).count(),
+                "customers": Customer.objects.filter(company=c).count(),
+                "suppliers": Supplier.objects.filter(company=c).count(),
+                "items": Item.objects.filter(company=c).count(),
+                "purchases": PurchaseInvoice.objects.filter(company=c).count(),
+                "revenue": float(Invoice.objects.filter(company=c, status__in=["submitted", "paid", "partly_paid"]).aggregate(t=Sum("grand_total"))["t"] or 0),
+            },
+        })
+    return Response({"companies": out})
+
+
+@api_view(["POST", "DELETE"])
+@permission_classes([IsSuperUser])
+def admin_company_members(request, cid):
+    c = get_object_or_404(Company, pk=cid)
+    username = ((request.data.get("username") or "") or (request.query_params.get("username") or "")).strip()
+    user = get_object_or_404(User, username=username)
+    if request.method == "DELETE":
+        TenantUser.objects.filter(user=user, company=c).delete()
+        return Response({"ok": True})
+    m, _ = TenantUser.objects.update_or_create(user=user, company=c,
+                                               defaults={"role": request.data.get("role", "staff"),
+                                                         "is_default": bool(request.data.get("is_default", False))})
+    return Response({"ok": True, "role": m.role}, status=201)
+
+
+@api_view(["PATCH"])
+@permission_classes([IsSuperUser])
+def admin_company_patch(request, cid):
+    c = get_object_or_404(Company, pk=cid)
+    for k in ("plain_invoice_default", "invoice_prefix", "logo_text"):
+        if k in request.data:
+            setattr(c, k, request.data[k])
+    c.save()
+    return Response({"ok": True, "plain_invoice_default": c.plain_invoice_default})
 
 
 def _qr_payload(inv, origin):
@@ -1056,7 +1375,8 @@ class PurchaseInvoiceViewSet(TenantViewSet):
             qs = qs.filter(posting_date__gte=p["date_from"])
         if p.get("date_to"):
             qs = qs.filter(posting_date__lte=p["date_to"])
-        return qs
+        qs = _apply_doc_filters(qs, p)
+        return _apply_due_filter(qs, p)
 
     def perform_create(self, serializer):
         company = self.get_active_company()

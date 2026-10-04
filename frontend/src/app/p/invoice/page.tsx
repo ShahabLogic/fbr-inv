@@ -2,7 +2,7 @@
 import { useEffect, useState } from "react";
 import { BadgeCheck, ShieldAlert, Search } from "lucide-react";
 
-const API = process.env.NEXT_PUBLIC_API_BASE || (process.env.NEXT_PUBLIC_API_URL ? `${process.env.NEXT_PUBLIC_API_URL}/api` : "/api");
+const API = process.env.NEXT_PUBLIC_API_BASE || "/api";
 
 export default function PublicFbrStatusPage() {
   const [num, setNum] = useState("");

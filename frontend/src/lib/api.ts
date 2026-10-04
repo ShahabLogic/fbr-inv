@@ -4,6 +4,22 @@ const A = "fbrs_access";
 const R = "fbrs_refresh";
 const C = "fbrs_company";
 
+/** Authenticated CSV/blob download for /api<File>Response endpoints. */
+export async function downloadCsv(path: string, name?: string) {
+  const headers: Record<string, string> = {};
+  const access = typeof localStorage !== "undefined" ? localStorage.getItem(A) : null;
+  const companyId = typeof localStorage !== "undefined" ? localStorage.getItem(C) : null;
+  if (access) headers["Authorization"] = `Bearer ${access}`;
+  if (companyId) headers["X-Company-Id"] = companyId;
+  const res = await fetch(`/api${path}`, { headers });
+  const blob = await res.blob();
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = name || path.replace(/[?&=].*$/, "").split("/").filter(Boolean).join("-") + ".csv";
+  a.click();
+  URL.revokeObjectURL(a.href);
+}
+
 export const auth = {
   get access() { return typeof window !== "undefined" ? localStorage.getItem(A) : null; },
   get refresh() { return typeof window !== "undefined" ? localStorage.getItem(R) : null; },
@@ -34,8 +50,7 @@ async function raw(method: string, path: string, body?: any, extra?: Record<stri
   if (auth.access) headers["Authorization"] = `Bearer ${auth.access}`;
   if (auth.companyId) headers["X-Company-Id"] = auth.companyId;
   if (typeof window !== "undefined") headers["X-Frontend-Origin"] = window.location.origin;
-  const BASE_URL = process.env.NEXT_PUBLIC_API_URL || "";
-  const res = await fetch(`${BASE_URL}/api${path}`, {
+  const res = await fetch(`/api${path}`, {
     method,
     headers,
     body: body !== undefined ? JSON.stringify(body) : undefined,

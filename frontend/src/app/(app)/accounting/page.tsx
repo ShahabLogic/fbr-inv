@@ -3,26 +3,38 @@ import { useEffect, useState } from "react";
 import { Scale } from "lucide-react";
 import { api, fmt } from "@/lib/api";
 import { useApp } from "@/components/AppContext";
-import { Badge, Card, Spinner, Tabs } from "@/components/ui";
+import { Badge, Card, Select, Spinner, Tabs } from "@/components/ui";
 import { DataTable } from "@/components/DataTable";
+import { Filters, FilterState, emptyFilters, filtersToParams } from "@/components/Filters";
 import type { Account, GLEntry } from "@/lib/types";
 
 function PaymentsTab() {
   const { company } = useApp();
   const [rows, setRows] = useState<any[] | null>(null);
   const [invoices, setInvoices] = useState<Record<number, string>>({});
+  const [customers, setCustomers] = useState<any[]>([]);
+  const [mode, setMode] = useState("");
+  const [filters, setFilters] = useState<FilterState>({ ...emptyFilters });
   const load = async () => {
-    const [p, inv] = await Promise.all([api.get("/payments/"), api.get("/invoices/")]);
+    const q = `${filtersToParams(filters)}${filtersToParams(filters) ? "&" : "?"}${mode ? `mode=${mode}` : ""}`.replace(/[?&]$/, "");
+    const [p, inv, c] = await Promise.all([api.get(`/payments/${q}`), api.get("/invoices/"), api.get("/customers/")]);
     const map: Record<number, string> = {};
-    inv.forEach((i: any) => { map[i.id] = `${i.name} — ${i.customer_name}`; });
-    setInvoices(map); setRows(p);
+    (inv.results || inv || []).forEach((i: any) => { map[i.id] = `${i.name} — ${i.customer_name}`; });
+    setInvoices(map); setRows(p.results || p || []); setCustomers(c.results || c || []);
   };
-  useEffect(() => { if (company) { setRows(null); load().catch(() => setRows([])); } }, [company]);
+  useEffect(() => { if (company) { setRows(null); load().catch(() => setRows([])); } }, [company, filters, mode]);
   useEffect(() => { const h = () => load().catch(() => {}); window.addEventListener("company-changed", h); return () => window.removeEventListener("company-changed", h); }, [company]);
   if (!rows) return <Spinner />;
   const total = rows.reduce((s, r) => s + Number(r.amount), 0);
   return (
     <div className="space-y-4">
+      <div className="flex items-center gap-2 flex-wrap">
+        <Select className="!w-40" value={mode} onChange={(e) => setMode(e.target.value)}>
+          <option value="">Any mode</option><option value="cash">Cash</option><option value="card">Card</option><option value="bank">Bank</option><option value="wallet">Mobile Wallet</option>
+        </Select>
+        <div className="flex-1"><Filters value={filters} onChange={setFilters} showSearch={false}
+          partyOptions={(customers || []).map((c) => ({ id: c.id, label: c.name }))} partyLabel="Any customer…" /></div>
+      </div>
       <div className="grid grid-cols-2 md:grid-cols-3 gap-4 max-w-3xl">
         <Card><div className="text-[12px] uppercase font-bold text-[var(--muted)]">Payments</div><div className="text-[24px] font-extrabold mt-1">{rows.length}</div></Card>
         <Card><div className="text-[12px] uppercase font-bold text-[var(--muted)]">Total Collected</div><div className="text-[24px] font-extrabold mt-1 text-grad">{fmt.money(total)}</div></Card>
@@ -45,15 +57,19 @@ export default function AccountingPage() {
   const [gl, setGl] = useState<GLEntry[] | null>(null);
   const [tb, setTb] = useState<any>(null);
   const [pnl, setPnl] = useState<any>(null);
+  const [filters, setFilters] = useState<FilterState>({ ...emptyFilters });
+  const [glAccount, setGlAccount] = useState("");
+  const [glVoucher, setGlVoucher] = useState("");
 
   const load = async () => {
+    const glq = `${filtersToParams(filters)}${filtersToParams(filters) ? "&" : "?"}${glAccount ? `account=${glAccount}&` : ""}${glVoucher ? `voucher=${glVoucher}` : ""}`.replace(/[?&]$/, "");
     const [a, g, t, p] = await Promise.all([
-      api.get("/accounts/"), api.get("/gl-entries/"),
-      api.get("/reports/trial-balance/"), api.get("/reports/pnl/"),
+      api.get("/accounts/"), api.get(`/gl-entries/${glq}`),
+      api.get(`/reports/trial-balance/${filtersToParams(filters)}`), api.get(`/reports/pnl/${filtersToParams(filters)}`),
     ]);
-    setAccounts(a); setGl(g); setTb(t); setPnl(p);
+    setAccounts(a); setGl(g.results || g || []); setTb(t); setPnl(p);
   };
-  useEffect(() => { if (company) { setAccounts(null); load().catch(() => {}); } }, [company]);
+  useEffect(() => { if (company) { setAccounts(null); load().catch(() => {}); } }, [company, filters, glAccount, glVoucher]);
   useEffect(() => { const h = () => load().catch(() => {}); window.addEventListener("company-changed", h); return () => window.removeEventListener("company-changed", h); }, [company]);
 
   if (!accounts || !gl || !tb || !pnl) return <Spinner label="Loading the books…" />;
@@ -69,6 +85,15 @@ export default function AccountingPage() {
       {tab === "General Ledger" ? (
         <>
           <p className="text-sm text-[var(--muted)]">{gl.length} entries — append-only; every invoice/payment/stock entry posts here automatically.</p>
+          <div className="flex items-center gap-2 flex-wrap">
+            <Select className="!w-52" value={glAccount} onChange={(e) => setGlAccount(e.target.value)}>
+              <option value="">Any account</option>{(accounts || []).filter((a) => !a.is_group).map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
+            </Select>
+            <Select className="!w-44" value={glVoucher} onChange={(e) => setGlVoucher(e.target.value)}>
+              <option value="">Any voucher</option><option value="invoice">Invoice</option><option value="payment">Payment</option><option value="stock_entry">Stock Entry</option>
+            </Select>
+            <div className="flex-1 min-w-[320px]"><Filters value={filters} onChange={setFilters} showSearch={false} /></div>
+          </div>
           <DataTable cols={[
             { key: "posting_date", label: "Date", render: (r) => <span className="text-[var(--muted)] whitespace-nowrap">{fmt.date(r.posting_date)}</span> },
             { key: "account_name", label: "Account", render: (r) => <span className="font-semibold">{r.account_name}</span> },

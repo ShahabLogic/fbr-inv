@@ -19,8 +19,9 @@ export default function PublicInvoicePage({ params }: { params: Promise<{ token:
   const [err, setErr] = useState(false);
 
   useEffect(() => {
-    const BASE_URL = process.env.NEXT_PUBLIC_API_URL || "";
-    fetch(`${BASE_URL}/api/public/invoice/${encodeURIComponent(token)}/`)
+    // token is URL-safe (base64url + ':' separators); encodeURIComponent
+    // plus Next's rewrite re-encoding caused a doubled %253A → broken verify.
+    fetch(`/api/public/invoice/${token}/`)
       .then((r) => { if (!r.ok) throw new Error(); return r.json(); })
       .then(setData)
       .catch(() => setErr(true));

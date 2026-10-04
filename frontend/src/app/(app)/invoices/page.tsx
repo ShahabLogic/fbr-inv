@@ -2,11 +2,12 @@
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { Copy, Plus, Printer, Send } from "lucide-react";
-import { api, fmt } from "@/lib/api";
+import { Copy, Download, FileText, Plus, Printer, Send } from "lucide-react";
+import { api, downloadCsv, fmt } from "@/lib/api";
 import { useApp } from "@/components/AppContext";
 import { Badge, Btn, Spinner } from "@/components/ui";
 import { DataTable, type Col } from "@/components/DataTable";
+import { Filters, FilterState, emptyFilters, filtersToParams } from "@/components/Filters";
 import { statusColor, STATUS_LABEL, type Invoice } from "@/lib/types";
 
 export default function InvoicesPage() {
@@ -15,6 +16,10 @@ export default function InvoicesPage() {
   const [rows, setRows] = useState<Invoice[] | null>(null);
   const [sel, setSel] = useState<Set<number | string>>(new Set());
   const [bulkBusy, setBulkBusy] = useState(false);
+  const [filters, setFilters] = useState<FilterState>({ ...emptyFilters });
+  const [customers, setCustomers] = useState<any[]>([]);
+
+  useEffect(() => { if (company) api.get("/customers/").then((d) => setCustomers(d.results || d || [])).catch(() => {}); }, [company]);
 
   const bulkSend = async () => {
     const targets = (rows || []).filter((r) => sel.has(r.id) && !r.fbr_invoice_number && ["submitted", "paid", "partly_paid"].includes(r.status));
@@ -41,9 +46,14 @@ export default function InvoicesPage() {
     catch (err: any) { toast(err.message, "err"); }
   };
 
-  const load = () => { setRows(null); api.get("/invoices/").then(setRows).catch(() => setRows([])); };
-  useEffect(() => { if (company) load(); }, [company]);
+  const q = filtersToParams(filters);
+  const load = () => { setRows(null); api.get(`/invoices/${q}`).then((d) => setRows(d.results || d || [])).catch(() => setRows([])); };
+  useEffect(() => { if (company) load(); }, [company, q]);
   useEffect(() => { const h = () => load(); window.addEventListener("company-changed", h); return () => window.removeEventListener("company-changed", h); }, [company]);
+
+  const selIds = [...sel].filter((x) => typeof x === "number" || /^\d+$/.test(String(x)));
+  const bulkCsv = () => downloadCsv(`/export/invoices/?ids=${selIds.join(",")}`, "invoices-selected");
+  const bulkPdf = () => window.open(`/print/invoices?ids=${selIds.join(",")}`, "_blank");
 
   if (!rows) return <Spinner />;
 
@@ -71,13 +81,21 @@ export default function InvoicesPage() {
     <div className="space-y-5">
       <div className="flex items-center justify-between">
         <p className="text-sm text-[var(--muted)]">{rows.length} invoices in this workspace · click a row for details, FBR send, payments & QR</p>
-        <Link href="/invoices/new"><Btn><Plus size={16} /> New Invoice</Btn></Link>
+        <div className="flex gap-2 items-center">
+          <button onClick={() => downloadCsv(`/export/invoices/${q}`)} className="inline-flex items-center gap-1.5 text-[12px] font-bold text-[var(--primary)] hover:underline"><Download size={14} /> CSV (filtered)</button>
+          <Link href="/invoices/new"><Btn><Plus size={16} /> New Invoice</Btn></Link>
+        </div>
       </div>
-      <DataTable cols={cols} rows={rows} onRow={(r) => router.push(`/invoices/${r.id}`)} searchKeys={["name", "customer_name", "fbr_invoice_number"]} exportUrl="/export/invoices/" emptyTitle="No invoices yet"
+      <Filters value={filters} onChange={setFilters} showSearch={false}
+        partyOptions={(customers || []).map((c) => ({ id: c.id, label: c.name, hint: c.tax_id || undefined }))}
+        partyLabel="Any customer…" />
+      <DataTable cols={cols} rows={rows} onRow={(r) => router.push(`/invoices/${r.id}`)} searchKeys={["name", "customer_name", "fbr_invoice_number"]} exportUrl={`/export/invoices/${q}`} emptyTitle="No invoices match these filters"
         selectable selection={sel} onSelectionChange={setSel}
         bulkBar={<>
           <span className="text-[12.5px] font-bold text-[var(--muted)]">{sel.size} invoice(s) selected:</span>
           <Btn size="sm" onClick={bulkSend} loading={bulkBusy}><Send size={13} /> Send selected to FBR</Btn>
+          <Btn size="sm" variant="outline" onClick={bulkCsv}><Download size={13} /> Export CSV</Btn>
+          <Btn size="sm" variant="outline" onClick={bulkPdf}><FileText size={13} /> Print / PDF</Btn>
           <Btn size="sm" variant="ghost" onClick={() => setSel(new Set())}>Clear</Btn>
         </>} />
     </div>

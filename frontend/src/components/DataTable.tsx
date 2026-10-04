@@ -2,21 +2,7 @@
 import { useMemo, useState } from "react";
 import { Download, Search } from "lucide-react";
 import { Empty, Input } from "./ui";
-import { auth } from "@/lib/api";
-
-async function downloadCsv(path: string) {
-  const headers: Record<string, string> = {};
-  if (auth.access) headers["Authorization"] = `Bearer ${auth.access}`;
-  if (auth.companyId) headers["X-Company-Id"] = auth.companyId;
-  const BASE_URL = process.env.NEXT_PUBLIC_API_URL || "";
-  const res = await fetch(`${BASE_URL}/api${path}`, { headers });
-  const blob = await res.blob();
-  const a = document.createElement("a");
-  a.href = URL.createObjectURL(blob);
-  a.download = path.split("/").filter(Boolean).join("-") + ".csv";
-  a.click();
-  URL.revokeObjectURL(a.href);
-}
+import { downloadCsv } from "@/lib/api";
 
 export type Col<T> = { key: string; label: React.ReactNode; render?: (row: T) => React.ReactNode; width?: string };
 

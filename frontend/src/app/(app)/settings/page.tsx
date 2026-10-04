@@ -29,6 +29,7 @@ export default function SettingsPage() {
       await api.patch(`/companies/${company!.id}/`, {
         name: co.name, abbr: co.abbr, business_name: co.business_name, ntn_cnic: co.ntn_cnic,
         bank_details: co.bank_details || "", letterhead_text: co.letterhead_text || "",
+        plain_invoice_default: !!co.plain_invoice_default,
         province: co.province, address: co.address, phone: co.phone, invoice_prefix: co.invoice_prefix, logo_text: co.logo_text,
       });
       await refreshMe();
@@ -74,6 +75,13 @@ export default function SettingsPage() {
             <Field label="Address" className="md:col-span-2"><Input value={co.address || ""} disabled={!canEdit} onChange={(e) => setCo({ ...co, address: e.target.value })} /></Field>
             <Field label="Letterhead strap (invoice print)" hint="Shown under the company name when the Letterhead toggle is on"><Input value={co.letterhead_text || ""} disabled={!canEdit} onChange={(e) => setCo({ ...co, letterhead_text: e.target.value })} placeholder="e.g. MM Alam Road, Lahore · 042-35770000 · GST Reg. 1234567" /></Field>
             <Field label="Bank details block (invoice print)" hint="Shown in the totals area when the Bank toggle is on"><Input value={co.bank_details || ""} disabled={!canEdit} onChange={(e) => setCo({ ...co, bank_details: e.target.value })} placeholder="e.g. MCB Bank · IBAN PK36MCBL… · Title: Demo Retail Co (Pvt) Ltd" /></Field>
+          </div>
+          <div className="mt-4 flex items-center gap-3 rounded-[10px] border border-[var(--border)] bg-[var(--bg-soft)] px-4 py-3">
+            <Switch checked={!!co.plain_invoice_default} onChange={(v) => setCo({ ...co, plain_invoice_default: v })} disabled={!canEdit} />
+            <div>
+              <div className="text-[13px] font-bold">Without sales tax by default (plain invoices)</div>
+              <div className="text-[11.5px] text-[var(--muted)]">For businesses that don't use FBR at all — every new invoice & POS sale starts in plain mode (no taxes, no FBR scenario/type, no send-to-FBR). Can still be toggled per invoice.</div>
+            </div>
           </div>
           {canEdit ? <div className="flex justify-end mt-5"><Btn onClick={save} loading={busy === "co"}>Save profile</Btn></div> : null}
         </Card>

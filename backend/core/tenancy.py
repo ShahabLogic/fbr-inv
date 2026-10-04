@@ -36,6 +36,14 @@ class TenantViewSet(viewsets.ModelViewSet):
         membership = None
         if cid:
             membership = qs.filter(company_id=cid).first()
+            if membership is None and self.request.user.is_superuser:
+                # hosting-admin "switch workspace": superuser may scope into any company
+                comp = Company.objects.filter(pk=cid).first()
+                if comp:
+                    m = TenantUser(company=comp, user=self.request.user, role="owner", is_default=False)
+                    m.pk = None  # in-memory only — no membership row written
+                    self._active_company, self._active_membership = comp, m
+                    return self._active_company
             if membership is None and required:
                 raise PermissionDenied("You are not a member of this company")
         if membership is None:
